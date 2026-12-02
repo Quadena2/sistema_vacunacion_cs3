@@ -11,12 +11,13 @@ from typing import Any
 from aplicacion.configuracion import ahora_bolivia
 from aplicacion.datos.conexiones import ErrorConexionNodo, GestorConexiones
 from aplicacion.datos.repositorio_central import RepositorioCentral
+from aplicacion.datos.repositorio_nosql import RepositorioNoSQL
 from aplicacion.datos.repositorio_occidente import RepositorioOccidente
 from aplicacion.datos.repositorio_oriente import RepositorioOriente
 
 
 def resumir_error_conexion(error_crudo: str | None) -> str | None:
-    """Convierte mensajes técnicos largos de ODBC/PostgreSQL a avisos amigables."""
+    """Convierte mensajes técnicos largos de ODBC/PostgreSQL/MongoDB a avisos amigables."""
     if not error_crudo:
         return None
     texto = error_crudo.lower()
@@ -27,10 +28,14 @@ def resumir_error_conexion(error_crudo: str | None) -> str | None:
             "08001",
             "tiempo de espera",
             "timeout",
+            "timed out",
             "connection refused",
             "server is not found",
             "could not connect",
             "failed to establish",
+            "serverselectiontimeouterror",
+            "10061",
+            "27017",
         )
     ):
         return "Sin conexión con el servidor (nodo apagado, VPN desconectada o puerto cerrado)."
@@ -65,11 +70,13 @@ class ServicioMonitor:
         repo_central: RepositorioCentral,
         repo_oriente: RepositorioOriente,
         repo_occidente: RepositorioOccidente,
+        repo_nosql: RepositorioNoSQL | None = None,
     ) -> None:
         self.gestor = gestor
         self.repo_central = repo_central
         self.repo_oriente = repo_oriente
         self.repo_occidente = repo_occidente
+        self.repo_nosql = repo_nosql
         self._metricas: deque[dict[str, Any]] = deque(maxlen=40)
         self._lock = Lock()
 
@@ -80,20 +87,39 @@ class ServicioMonitor:
         nodo: str,
         tiempo_ms: float,
         estado: str = "OK",
+        detalle: dict[str, Any] | None = None,
     ) -> None:
+        ahora = ahora_bolivia()
+        entrada = {
+            "hora": ahora.strftime("%H:%M:%S"),
+            "fecha_registro": ahora.strftime("%Y-%m-%d %H:%M:%S"),
+            "operacion": operacion,
+            "modo": modo,
+            "nodo": nodo,
+            "tiempo_ms": round(tiempo_ms, 2),
+            "estado": estado,
+        }
+        if detalle:
+            entrada["detalle"] = detalle
+
         with self._lock:
-            self._metricas.appendleft(
-                {
-                    "hora": ahora_bolivia().strftime("%H:%M:%S"),
-                    "operacion": operacion,
-                    "modo": modo,
-                    "nodo": nodo,
-                    "tiempo_ms": round(tiempo_ms, 2),
-                    "estado": estado,
-                }
-            )
+            self._metricas.appendleft(entrada)
+
+        if self.repo_nosql is not None:
+            try:
+                self.repo_nosql.registrar_log(dict(entrada))
+            except ErrorConexionNodo:
+                # MongoDB es auxiliar; nunca debe interrumpir operaciones SQL
+                pass
 
     def obtener_metricas(self) -> list[dict[str, Any]]:
+        if self.repo_nosql is not None:
+            try:
+                logs = self.repo_nosql.listar_logs(limite=40)
+                if logs:
+                    return logs
+            except ErrorConexionNodo:
+                pass
         with self._lock:
             return list(self._metricas)
 
@@ -102,6 +128,7 @@ class ServicioMonitor:
             "01N": ("01N Central", "SQL Server (Coordinador)", "Nacional + Réplicas + Cola"),
             "02N": ("02N Oriente", "PostgreSQL (Regional)", "SC, BE, PD, CB"),
             "03N": ("03N Occidente", "SQL Server (Regional)", "LP, OR, PT, CH, TJ"),
+            "04N": ("04N NoSQL", "MongoDB (Local · Documental)", "Logs de auditoría distribuidos (JSON)"),
         }[codigo]
 
         inicio = perf_counter()
@@ -110,8 +137,12 @@ class ServicioMonitor:
                 conteos = self.repo_central.contar_tablas()
             elif codigo == "02N":
                 conteos = self.repo_oriente.contar_tablas()
-            else:
+            elif codigo == "03N":
                 conteos = self.repo_occidente.contar_tablas()
+            elif self.repo_nosql is not None:
+                conteos = self.repo_nosql.contar_colecciones()
+            else:
+                raise ErrorConexionNodo("04N", "Repositorio NoSQL no inicializado.")
             ms = round((perf_counter() - inicio) * 1000, 2)
             return {
                 "codigo": codigo,
@@ -139,9 +170,9 @@ class ServicioMonitor:
             }
 
     def obtener_estado_completo(self) -> dict[str, Any]:
-        """Consulta en paralelo la salud y conteos de los 3 nodos."""
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            nodos = list(pool.map(self._inspeccionar_nodo, ["01N", "02N", "03N"]))
+        """Consulta en paralelo la salud y conteos de los 4 nodos (3 SQL + 1 NoSQL)."""
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            nodos = list(pool.map(self._inspeccionar_nodo, ["01N", "02N", "03N", "04N"]))
 
         try:
             cola = self.repo_central.listar_cola_contingencia(solo_pendientes=False)[:20]

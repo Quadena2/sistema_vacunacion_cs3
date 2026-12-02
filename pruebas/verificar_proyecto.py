@@ -20,6 +20,7 @@ from aplicacion.negocio.servicio_analitica import ServicioAnalitica
 from aplicacion.negocio.servicio_autenticacion import ServicioAutenticacion
 from aplicacion.negocio.servicio_carnet import ServicioCarnet
 from aplicacion.negocio.servicio_monitor import ServicioMonitor, resumir_error_conexion
+from aplicacion.negocio.servicio_nosql import ServicioNosql
 from aplicacion.negocio.servicio_sincronizacion import ServicioSincronizacion
 from aplicacion.negocio.servicio_vacunacion import ServicioVacunacion, calcular_ci_hash
 
@@ -319,6 +320,37 @@ class _RepoRegionalSimulado:
         return res
 
 
+class _RepoNoSQLSimulado:
+    def __init__(self) -> None:
+        self.caido = False
+        self.logs: list[dict] = []
+
+    def _verificar(self) -> None:
+        if self.caido:
+            raise ErrorConexionNodo("04N", "127.0.0.1:27017 connection refused")
+
+    def contar_colecciones(self) -> dict[str, int]:
+        self._verificar()
+        return {"logs_auditoria": len(self.logs)}
+
+    def registrar_log(self, documento: dict) -> str:
+        self._verificar()
+        doc = {"_id": f"log-{len(self.logs) + 1}", **documento}
+        self.logs.insert(0, doc)
+        return doc["_id"]
+
+    def listar_logs(
+        self, limite: int = 50, operacion: str | None = None, estado: str | None = None
+    ) -> list[dict]:
+        self._verificar()
+        res = self.logs
+        if operacion:
+            res = [l for l in res if operacion.lower() in l.get("operacion", "").lower()]
+        if estado:
+            res = [l for l in res if l.get("estado") == estado.upper()]
+        return res[:limite]
+
+
 class PruebasSistemaDistribuido(unittest.TestCase):
     def setUp(self) -> None:
         self.cfg = Configuracion()
@@ -326,10 +358,14 @@ class PruebasSistemaDistribuido(unittest.TestCase):
         self.central = _RepoCentralSimulado()
         self.oriente = _RepoRegionalSimulado("02N")
         self.occidente = _RepoRegionalSimulado("03N")
-        self.monitor = ServicioMonitor(_GestorSimulado(), self.central, self.oriente, self.occidente)
+        self.nosql_repo = _RepoNoSQLSimulado()
+        self.monitor = ServicioMonitor(
+            _GestorSimulado(), self.central, self.oriente, self.occidente, repo_nosql=self.nosql_repo
+        )
         self.vacunacion = ServicioVacunacion(self.central, self.oriente, self.occidente, self.monitor)
         self.carnet = ServicioCarnet(self.central, self.oriente, self.occidente, self.monitor)
         self.analitica = ServicioAnalitica(self.central, self.oriente, self.occidente, self.monitor)
+        self.nosql = ServicioNosql(self.nosql_repo)
         self.sync = ServicioSincronizacion(self.cfg, self.central, self.oriente, self.occidente, self.monitor)
         self.auth = ServicioAutenticacion(self.cfg)
 
@@ -466,6 +502,7 @@ class PruebasSistemaDistribuido(unittest.TestCase):
             "vacunacion": self.vacunacion,
             "carnet": self.carnet,
             "analitica": self.analitica,
+            "nosql": self.nosql,
             "sincronizacion": self.sync,
         }
         app = crear_aplicacion(self.cfg, servicios_personalizados=servicios)
@@ -514,7 +551,38 @@ class PruebasSistemaDistribuido(unittest.TestCase):
         self.assertEqual(cliente.get("/minsalud/datos").status_code, 200)
         self.assertEqual(cliente.get("/centro/datos", follow_redirects=False).status_code, 302)
         self.assertEqual(cliente.get("/monitor").status_code, 200)
-        self.assertEqual(cliente.get("/monitor/api/estado").status_code, 200)
+        resp_api = cliente.get("/monitor/api/estado")
+        self.assertEqual(resp_api.status_code, 200)
+        codigos_nodos = [n["codigo"] for n in resp_api.get_json()["nodos"]]
+        self.assertEqual(codigos_nodos, ["01N", "02N", "03N", "04N"])
+
+        # Ruta /nosql accesible mostrando logs persistidos
+        resp_nosql = cliente.get("/nosql")
+        self.assertEqual(resp_nosql.status_code, 200)
+        self.assertIn(b"T2 Registrar Paciente", resp_nosql.data)
+
+    def test_nosql_logs_y_fallback(self) -> None:
+        # Registrar una operación persiste el log en MongoDB y se visualiza en ServicioNosql
+        self.monitor.registrar_metrica("T1 Registrar Dosis", "REGIONAL", "02N", 14.2, "OK")
+        self.monitor.registrar_metrica("T1 Registrar Dosis", "CONTINGENCIA", "01N", 22.0, "CONTINGENCIA")
+
+        panel_all = self.nosql.obtener_logs()
+        self.assertTrue(panel_all["online"])
+        self.assertEqual(panel_all["total_logs"], 2)
+        self.assertIn("json_vista", panel_all["logs"][0])
+
+        panel_cont = self.nosql.obtener_logs(estado="CONTINGENCIA")
+        self.assertEqual(len(panel_cont["logs"]), 1)
+
+        # Si MongoDB cae, registrar_metrica y obtener_metricas hacen fallback a RAM sin fallar
+        self.nosql_repo.caido = True
+        self.monitor.registrar_metrica("A1 Cobertura Nacional", "REPLICA_01N", "01N", 9.5, "OK")
+        metricas = self.monitor.obtener_metricas()
+        self.assertEqual(metricas[0]["operacion"], "A1 Cobertura Nacional")
+
+        panel_caido = self.nosql.obtener_logs()
+        self.assertFalse(panel_caido["online"])
+        self.assertIn("Sin conexión con el servidor", panel_caido["error"])
 
     def test_errores_amigables_y_respaldo_datos(self) -> None:
         self.assertIn(

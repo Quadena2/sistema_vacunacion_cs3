@@ -7,18 +7,21 @@ from flask import Flask
 from aplicacion.configuracion import Configuracion
 from aplicacion.datos.conexiones import GestorConexiones
 from aplicacion.datos.repositorio_central import RepositorioCentral
+from aplicacion.datos.repositorio_nosql import RepositorioNoSQL
 from aplicacion.datos.repositorio_occidente import RepositorioOccidente
 from aplicacion.datos.repositorio_oriente import RepositorioOriente
 from aplicacion.negocio.servicio_analitica import ServicioAnalitica
 from aplicacion.negocio.servicio_autenticacion import ServicioAutenticacion
 from aplicacion.negocio.servicio_carnet import ServicioCarnet
 from aplicacion.negocio.servicio_monitor import ServicioMonitor
+from aplicacion.negocio.servicio_nosql import ServicioNosql
 from aplicacion.negocio.servicio_sincronizacion import ServicioSincronizacion
 from aplicacion.negocio.servicio_vacunacion import ServicioVacunacion
 from aplicacion.presentacion.rutas.autenticacion import bp_autenticacion
 from aplicacion.presentacion.rutas.centro_salud import bp_centro_salud
 from aplicacion.presentacion.rutas.minsalud import bp_minsalud
 from aplicacion.presentacion.rutas.monitor import bp_monitor
+from aplicacion.presentacion.rutas.nosql import bp_nosql
 
 
 def crear_aplicacion(
@@ -42,8 +45,11 @@ def crear_aplicacion(
         repo_central = RepositorioCentral(gestor)
         repo_oriente = RepositorioOriente(gestor)
         repo_occidente = RepositorioOccidente(gestor)
+        repo_nosql = RepositorioNoSQL(cfg)
 
-        monitor = ServicioMonitor(gestor, repo_central, repo_oriente, repo_occidente)
+        monitor = ServicioMonitor(
+            gestor, repo_central, repo_oriente, repo_occidente, repo_nosql=repo_nosql
+        )
         servicios = {
             "autenticacion": ServicioAutenticacion(cfg),
             "monitor": monitor,
@@ -52,6 +58,7 @@ def crear_aplicacion(
             ),
             "carnet": ServicioCarnet(repo_central, repo_oriente, repo_occidente, monitor),
             "analitica": ServicioAnalitica(repo_central, repo_oriente, repo_occidente, monitor),
+            "nosql": ServicioNosql(repo_nosql),
             "sincronizacion": ServicioSincronizacion(
                 cfg, repo_central, repo_oriente, repo_occidente, monitor
             ),
@@ -62,5 +69,6 @@ def crear_aplicacion(
     app.register_blueprint(bp_centro_salud)
     app.register_blueprint(bp_minsalud)
     app.register_blueprint(bp_monitor)
+    app.register_blueprint(bp_nosql)
 
     return app

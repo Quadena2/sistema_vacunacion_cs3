@@ -103,3 +103,8 @@ class Configuracion:
         self.PASS_OCCIDENTE: str = os.getenv("PASS_OCCIDENTE", "occidente2026")
         self.USER_MINSALUD: str = os.getenv("USER_MINSALUD", "minsalud")
         self.PASS_MINSALUD: str = os.getenv("PASS_MINSALUD", "minsalud2026")
+
+        # Nodo 04N NoSQL (MongoDB Local)
+        self.MONGO_URI: str = os.getenv("MONGO_URI", "mongodb://127.0.0.1:27017")
+        self.MONGO_BD: str = os.getenv("MONGO_BD", "vacunacion_nosql")
+        self.MONGO_TIMEOUT_MS: int = _a_entero(os.getenv("MONGO_TIMEOUT_MS"), 2000)

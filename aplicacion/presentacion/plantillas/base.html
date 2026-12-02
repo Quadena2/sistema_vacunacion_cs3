@@ -11,7 +11,7 @@
     <div class="marca">
       <div>
         Sistema Distribuido de Vacunación
-        <small>Ministerio de Salud y Deportes · 3 Nodos (SQL Server + PostgreSQL)</small>
+        <small>Ministerio de Salud y Deportes · SQL Server + PostgreSQL + MongoDB</small>
       </div>
     </div>
 
@@ -31,7 +31,8 @@
           <a href="{{ url_for('minsalud.datos_central') }}">Datos 01N</a>
         {% endif %}
         <a href="{{ url_for('centro_salud.carnet') }}">T3: Carnet QR</a>
-        <a href="{{ url_for('monitor.panel') }}">Monitor 3 Nodos</a>
+        <a href="{{ url_for('nosql.panel') }}">Logs (MongoDB)</a>
+        <a href="{{ url_for('monitor.panel') }}">Monitor Nodos</a>
         <span class="usuario-pill">{{ usr.usuario }} ({{ usr.nodo_preferido }})</span>
         <a href="{{ url_for('autenticacion.salir') }}">Salir</a>
       </nav>

@@ -1,19 +1,20 @@
 # Registro Nacional de Vacunación — Base de Datos Distribuida (Caso de Estudio 3)
 
-Sistema web distribuido en **Python / Flask** con arquitectura en **3 capas** sobre **3 nodos nativos heterogéneos** (**SQL Server + PostgreSQL**), diseñado para priorizar disponibilidad, privacidad de identidad y tolerancia a fallos (UMSA — Base de Datos III).
+Sistema web distribuido en **Python / Flask** con arquitectura en **3 capas** sobre **3 nodos SQL nativos heterogéneos** (**SQL Server + PostgreSQL**) más una capa documental **NoSQL local (MongoDB)** exclusiva para logs de auditoría, diseñado para priorizar disponibilidad, privacidad de identidad y tolerancia a fallos (UMSA — Base de Datos III).
 
 ---
 
-## 1. Topología de 3 Nodos y Fragmentación
+## 1. Topología de Nodos (SQL + NoSQL) y Fragmentación
 
-| Nodo | Motor | Cobertura | Rol y Fragmentos |
-| :--- | :--- | :--- | :--- |
-| **`01N Central`** | SQL Server | Nacional (9 deptos) | Coordinador y analítica (`A1`, `A2`, `A3`). Contiene `departamento`, `vacuna_operativa`, **`vacuna_regulatoria`** (vertical exclusiva), `centro_salud`, `paciente_publico` (sin PII), `dosis`, `indice_paciente` (`ci_hash` SHA-256) y `cola_contingencia`. |
-| **`02N Oriente`** | PostgreSQL | `SC`, `BE`, `PD`, `CB` | Transaccional regional. Contiene `departamento`, `vacuna_operativa`, `centro_salud` (horizontal), `paciente_privado` + `paciente_publico` (híbrido) y `dosis` (horizontal). |
-| **`03N Occidente`** | SQL Server | `LP`, `OR`, `PT`, `CH`, `TJ` | Transaccional regional con la misma estructura de fragmentos que `02N` para Occidente. |
+| Nodo | Motor | Cobertura | Puerto | Rol y Fragmentos |
+| :--- | :--- | :--- | :--- | :--- |
+| **`01N Central`** | SQL Server | Nacional (9 deptos) | `1433` | Coordinador y analítica (`A1`, `A2`, `A3`). Contiene `departamento`, `vacuna_operativa`, **`vacuna_regulatoria`** (vertical exclusiva), `centro_salud`, `paciente_publico` (sin PII), `dosis`, `indice_paciente` (`ci_hash` SHA-256) y `cola_contingencia`. |
+| **`02N Oriente`** | PostgreSQL 17 | `SC`, `BE`, `PD`, `CB` | `5432` | Transaccional regional. Contiene `departamento`, `vacuna_operativa`, `centro_salud` (horizontal), `paciente_privado` + `paciente_publico` (híbrido) y `dosis` (horizontal). |
+| **`03N Occidente`** | SQL Server | `LP`, `OR`, `PT`, `CH`, `TJ` | `1433` | Transaccional regional con la misma estructura de fragmentos que `02N` para Occidente. |
+| **`04N NoSQL`** | MongoDB (Local) | Local por PC | `27017` | Almacenamiento documental (`vacunacion_nosql.logs_auditoria`) para persistir logs de auditoría, métricas de latencia y eventos de contingencia/failover en JSON. |
 
-* **Fragmentación Horizontal:** `dosis` y `centro_salud` por `cod_depto`.
-* **Fragmentación Vertical:** `vacuna` dividida en `vacuna_operativa` (regiones + `01N`) y `vacuna_regulatoria` (solo `01N`), reconstruible mediante `JOIN` por `id_vacuna` (vista `dbo.vacuna` en `01N`).
+* **Fragmentación Horizontal:** `dosis` y `centro_salud` por `cod_depto` (reglas `CHECK` excluyentes en `02N` y `03N`).
+* **Fragmentación Vertical:** `vacuna` dividida en `vacuna_operativa` (regiones + `01N`) y `vacuna_regulatoria` (exclusiva en `01N`), reconstruible mediante `JOIN` por `id_vacuna` (vista `dbo.vacuna` en `01N`).
 * **Fragmentación Híbrida:** `paciente` dividido verticalmente en `paciente_privado` (resguardado solo en regiones) vs. `paciente_publico` (anonimizado en `01N`), y horizontalmente por región.
 
 ---
@@ -23,8 +24,8 @@ Sistema web distribuido en **Python / Flask** con arquitectura en **3 capas** so
 ```text
 aplicacion/
 ├── presentacion/   # Rutas Flask, plantillas HTML y CSS/JS (cero SQL)
-├── negocio/        # Enrutamiento, contingencia, carnet QR, A1-A3, sync y monitor
-└── datos/          # Conexiones ODBC/psycopg y repositorios SQL por motor
+├── negocio/        # Enrutamiento, contingencia, carnet QR, A1-A3, sync, monitor y logs
+└── datos/          # Conexiones ODBC/psycopg/pymongo y repositorios por motor
 ```
 
 ### Módulos principales
@@ -34,40 +35,130 @@ aplicacion/
 * **Mis Datos (`/centro/datos` y `/minsalud/datos`):** inspección en vivo de los registros propios almacenados en `02N`, `03N` o `01N`.
 * **`A1` Cobertura (`/minsalud/cobertura`) y `A2` Esquemas Incompletos (`/minsalud/esquemas`):** analítica sobre réplicas consolidadas en `01N` (con consulta opcional de contacto en `02N`/`03N`).
 * **`A3` Rastreo de Lote Híbrido (`/minsalud/lotes`):** intenta primero `OPENQUERY` + T-SQL distribuido desde `01N` y respalda automáticamente con consulta paralela desde Flask enriquecida con `vacuna_regulatoria`.
-* **Monitor de 3 Nodos (`/monitor`):** estado `ONLINE`/`OFFLINE`, latencia en `ms`, conteos por tabla, tiempos recientes, botón manual **"Sincronizar / Conciliar ahora"** e interruptor opcional para *worker* automático.
+* **Logs MongoDB (`/nosql`):** visor de logs de auditoría en formato JSON persistidos en `logs_auditoria` (con filtros por operación y estado).
+* **Monitor de Nodos (`/monitor`):** estado `ONLINE`/`OFFLINE` de los 4 nodos (`01N`, `02N`, `03N`, `04N`), latencia en `ms`, conteos, métricas persistentes, botón manual **"Sincronizar / Conciliar ahora"** e interruptor opcional para *worker* automático.
 
 ---
 
-## 3. Inicio Rápido
+## 3. Requisitos Previos (en cada PC)
 
-1. **Crear entorno virtual e instalar dependencias:**
+* **Python 3.11+** (probado en Python 3.14).
+* **Tailscale** conectado con IPs fijas (`100.x.x.x`) entre las 3 PCs.
+* **ODBC Driver 17 o 18 for SQL Server** (64-bit) instalado en Windows para que Python (`pyodbc`) conecte a `01N` y `03N`.
+* **MongoDB Community Server** corriendo en local en `127.0.0.1:27017`.
+
+---
+
+## 4. Configuración de los Nodos (Paso a Paso por PC)
+
+### PC 1 — `01N Central` (SQL Server, Puerto `1433`)
+1. Abrir **SQL Server Configuration Manager** → *SQL Server Network Configuration* → *Protocols for SQLEXPRESS* (o `MSSQLSERVER`) y habilitar **TCP/IP**.
+2. En **TCP/IP → Properties → IP Addresses → IPAll**: dejar `TCP Dynamic Ports` vacío y establecer **`TCP Port = 1433`**. Iniciar **SQL Server Browser** y reiniciar el servicio SQL Server.
+3. En SSMS: clic derecho en el servidor → *Properties* → *Security* → activar **SQL Server and Windows Authentication mode** (Modo Mixto) y reiniciar SQL Server.
+4. Ejecutar [sql/01n_central_sqlserver.sql](sql/01n_central_sqlserver.sql) para crear `vacunacion_central`, sus 8 tablas, la vista `dbo.vacuna` y los datos semilla.
+5. En *Security → Logins*, crear un usuario SQL remoto (ej. `vacunacion_user`) con contraseña segura y rol `db_owner` sobre `vacunacion_central`.
+6. En **Firewall de Windows**, crear regla de entrada para **TCP `1433`** aplicada a **los 3 perfiles** (Dominio, Privado y Público).
+7. *(Opcional para `A3` con `OPENQUERY` nativo):* instalar **psqlODBC (64-bit)** en PC 1, reemplazar IPs/claves en [sql/01n_linked_servers.sql](sql/01n_linked_servers.sql) y ejecutarlo en `01N`. *(Si no se configura, Flask activa automáticamente `RESPALDO_FLASK_PARALELO`.)*
+
+### PC 2 — `02N Oriente` (PostgreSQL 17, Puerto `5432`)
+1. En `postgresql.conf`, verificar:
+   ```ini
+   listen_addresses = '*'
+   port = 5432
+   ```
+2. En `pg_hba.conf`, permitir conexiones desde la subred de Tailscale y reiniciar el servicio PostgreSQL:
+   ```text
+   host    vacunacion_oriente    all    100.64.0.0/10    scram-sha-256
+   ```
+3. En **Firewall de Windows**, abrir **TCP `5432`** en **los 3 perfiles** (Dominio, Privado y Público).
+4. Crear la base de datos y ejecutar [sql/02n_oriente_postgres.sql](sql/02n_oriente_postgres.sql):
    ```powershell
+   psql -U postgres -c "CREATE DATABASE vacunacion_oriente WITH ENCODING 'UTF8';"
+   psql -U postgres -d vacunacion_oriente -f sql/02n_oriente_postgres.sql
+   ```
+
+### PC 3 — `03N Occidente` (SQL Server, Puerto `1433`)
+1. Habilitar **TCP/IP** con puerto fijo **`1433`** en **IPAll**, iniciar **SQL Server Browser** y activar **Modo Mixto (SQL Server Auth)** igual que en PC 1.
+2. Ejecutar [sql/03n_occidente_sqlserver.sql](sql/03n_occidente_sqlserver.sql) para crear `vacunacion_occidente` con sus 6 tablas y datos semilla.
+3. Crear el login SQL remoto (ej. `vacunacion_user`) con rol `db_owner` sobre `vacunacion_occidente` y abrir **TCP `1433`** en Firewall (Dominio, Privado y Público).
+
+### Todas las PCs — `04N NoSQL` (MongoDB Local, Puerto `27017`)
+1. Verificar que el servicio **MongoDB** esté corriendo localmente en `127.0.0.1:27017` (no necesita abrir puertos en Tailscale).
+2. *(Opcional)* Crear índices iniciales ejecutando `mongosh < sql/04n_nosql_mongodb.js` (Flask crea la colección `logs_auditoria` automáticamente al registrar la primera operación).
+
+---
+
+## 5. Instalación de la App Flask y `.env` (en cada PC)
+
+1. **Clonar el repositorio e instalar dependencias:**
+   ```powershell
+   git clone <URL_DEL_REPOSITORIO>
+   cd caso_estudio_tres
    python -m venv .venv
    .\.venv\Scripts\pip.exe install -r requirements.txt
    ```
-2. **Configurar variables de entorno:**
+2. **Crear `.env` desde `.env.example`:**
    ```powershell
    copy .env.example .env
    ```
-   Completa las IPs de Tailscale y credenciales en `.env` (nunca subas `.env` a GitHub). Para el paso a paso de red, Firewall y Tailscale entre las 3 PCs, sigue **[GUIA_VPN_3_PCS.md](GUIA_VPN_3_PCS.md)**.
-3. **Ejecutar los scripts SQL en cada nodo (`sql/`):**
-   * `01N`: `sql/01n_central_sqlserver.sql` *(y `sql/01n_linked_servers.sql` si usan `OPENQUERY`)*
-   * `02N`: `sql/02n_oriente_postgres.sql`
-   * `03N`: `sql/03n_occidente_sqlserver.sql`
+   Editar `.env` con las 3 IPs fijas de Tailscale y credenciales reales (nunca subas `.env` a GitHub):
+   ```ini
+   # Driver ODBC instalado en tu Windows ("ODBC Driver 17 for SQL Server" o "ODBC Driver 18 for SQL Server")
+   SQLSERVER_DRIVER=ODBC Driver 17 for SQL Server
+   AUTO_SYNC_ACTIVO=false
+
+   # 01N Central (SQL Server por Tailscale)
+   NODO_01N_HOST=100.x.x.1
+   NODO_01N_PUERTO=1433
+   NODO_01N_BD=vacunacion_central
+   NODO_01N_USUARIO=vacunacion_user
+   NODO_01N_CLAVE=<CLAVE_SQL_01N>
+   NODO_01N_TRUSTED=false
+
+   # 02N Oriente (PostgreSQL por Tailscale)
+   NODO_02N_HOST=100.x.x.2
+   NODO_02N_PUERTO=5432
+   NODO_02N_BD=vacunacion_oriente
+   NODO_02N_USUARIO=postgres
+   NODO_02N_CLAVE=<CLAVE_POSTGRES_02N>
+
+   # 03N Occidente (SQL Server por Tailscale)
+   NODO_03N_HOST=100.x.x.3
+   NODO_03N_PUERTO=1433
+   NODO_03N_BD=vacunacion_occidente
+   NODO_03N_USUARIO=vacunacion_user
+   NODO_03N_CLAVE=<CLAVE_SQL_03N>
+   NODO_03N_TRUSTED=false
+
+   # 04N NoSQL (MongoDB local en cada PC)
+   MONGO_URI=mongodb://127.0.0.1:27017
+   MONGO_BD=vacunacion_nosql
+   MONGO_TIMEOUT_MS=2000
+   ```
+   > **Importante:** En conexiones remotas por Tailscale, `NODO_01N_TRUSTED` y `NODO_03N_TRUSTED` deben estar en **`false`** para que SQL Server use el usuario/clave configurados en lugar de Windows Auth.
+
+3. **Verificar conectividad de red desde PowerShell antes de arrancar:**
+   ```powershell
+   Test-NetConnection 100.x.x.1 -Port 1433
+   Test-NetConnection 100.x.x.2 -Port 5432
+   Test-NetConnection 100.x.x.3 -Port 1433
+   ```
+   *(Para más detalle y checklist de demostración en vivo, consulta [GUIA_VPN_3_PCS.md](GUIA_VPN_3_PCS.md).)*
+
 4. **Arrancar el servidor Flask:**
    ```powershell
    .\.venv\Scripts\python.exe ejecutar.py
    ```
-   Accede a `http://localhost:5000`. Cuentas iniciales configurables en `.env`:
-   * `oriente` / `oriente2026`
-   * `occidente` / `occidente2026`
-   * `minsalud` / `minsalud2026`
+   Accede a `http://localhost:5000`. Cuentas iniciales (editables en `.env`):
+   * **Oriente (`02N`):** `oriente` / `oriente2026`
+   * **Occidente (`03N`):** `occidente` / `occidente2026`
+   * **SEDES / Minsalud (`01N`):** `minsalud` / `minsalud2026`
 
 ---
 
-## 4. Pruebas Automatizadas
+## 6. Pruebas Automatizadas
 
 ```powershell
 .\.venv\Scripts\python.exe pruebas\verificar_proyecto.py
 ```
-Valida la consistencia de `ci_hash` entre los scripts SQL, los flujos `T1`/`T2`/`T3` (incluyendo contingencia, carnet QR y respaldo sin PII), `A3` híbrida, vistas de datos por nodo y mensajes de error amigables.
+Valida la consistencia de `ci_hash` entre los scripts SQL, los flujos `T1`/`T2`/`T3` (incluyendo contingencia, carnet QR y respaldo sin PII), `A3` híbrida, vistas de datos por nodo, persistencia de logs en MongoDB con *fallback* a RAM y mensajes de error amigables.

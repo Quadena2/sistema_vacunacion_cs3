@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block titulo %}04N NoSQL · Logs en MongoDB{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:1rem;align-items:center;">
+    <div>
+      <h2 style="margin-bottom:0.2rem;">04N NoSQL · Logs de Auditoría en MongoDB Local</h2>
+      <small style="color:#64748b;">
+        Colección documental <code>logs_auditoria</code> (esquema JSON flexible desacoplado de SQL) ·
+        Consulta en <strong>{{ datos.tiempo_ms }} ms</strong>
+      </small>
+    </div>
+    <span class="badge {{ 'badge-ok' if datos.online else 'badge-err' }}">
+      {{ 'ONLINE' if datos.online else 'OFFLINE' }}
+    </span>
+  </div>
+
+  {% if not datos.online and datos.error %}
+    <div class="aviso-nodo-offline" style="margin-top:0.85rem;">
+      <strong>MongoDB desconectado:</strong> {{ datos.error }}
+      {% if datos.error_detalle %}
+        <details class="detalle-tecnico">
+          <summary>Ver detalle técnico</summary>
+          <code>{{ datos.error_detalle }}</code>
+        </details>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+
+<div class="kpi" style="margin-bottom:1.25rem;max-width:360px;">
+  <div class="valor">{{ datos.total_logs }}</div>
+  <div class="etiqueta">Eventos persistidos en <code>vacunacion_nosql.logs_auditoria</code></div>
+</div>
+
+<div class="tarjeta">
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;align-items:center;margin-bottom:0.85rem;">
+    <h3 style="margin:0;">Historial de Eventos (Documentos JSON)</h3>
+    <form method="GET" style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+      <input name="operacion" type="text" value="{{ filtros.operacion }}" placeholder="Operación (ej. T1, A3, Carnet)" style="padding:0.4rem 0.6rem;border:1px solid #cbd5e1;border-radius:6px;">
+      <select name="estado" style="padding:0.4rem 0.6rem;border:1px solid #cbd5e1;border-radius:6px;">
+        <option value="">Todos los estados</option>
+        <option value="OK" {{ 'selected' if filtros.estado == 'OK' else '' }}>OK</option>
+        <option value="CONTINGENCIA" {{ 'selected' if filtros.estado == 'CONTINGENCIA' else '' }}>CONTINGENCIA</option>
+        <option value="FAILOVER" {{ 'selected' if filtros.estado == 'FAILOVER' else '' }}>FAILOVER</option>
+        <option value="CON_ERRORES" {{ 'selected' if filtros.estado == 'CON_ERRORES' else '' }}>CON_ERRORES</option>
+      </select>
+      <button class="btn btn-primario btn-sm" type="submit">Filtrar</button>
+      <a class="btn btn-secundario btn-sm" href="{{ url_for('nosql.panel') }}">Limpiar</a>
+    </form>
+  </div>
+
+  <div class="tabla-contenedor">
+    <table>
+      <thead>
+        <tr>
+          <th>Fecha (UTC-4)</th>
+          <th>Operación</th>
+          <th>Modo</th>
+          <th>Nodo</th>
+          <th>Estado</th>
+          <th>Tiempo</th>
+          <th>Documento JSON</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for l in datos.logs %}
+          <tr>
+            <td style="white-space:nowrap;">{{ l.get('fecha_registro', l.get('hora', '')) }}</td>
+            <td><strong>{{ l.operacion }}</strong></td>
+            <td><span class="badge badge-info">{{ l.modo }}</span></td>
+            <td>{{ l.nodo }}</td>
+            <td>
+              <span class="badge {{ 'badge-ok' if l.estado == 'OK' else 'badge-warn' }}">
+                {{ l.estado }}
+              </span>
+            </td>
+            <td style="white-space:nowrap;"><strong>{{ l.tiempo_ms }} ms</strong></td>
+            <td style="min-width:220px;">
+              <details class="detalle-tecnico" style="margin-top:0;">
+                <summary>Ver JSON</summary>
+                <pre class="json-doc">{{ l.json_vista }}</pre>
+              </details>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7">Aún no hay logs registrados. Ejecuta cualquier consulta o registro (T1–T3, A1–A3) para verlos aquí.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

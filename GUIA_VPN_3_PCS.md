@@ -72,6 +72,20 @@ Repetir los mismos pasos de red del Paso 1:
 
 ---
 
+## Paso 3.5 — MongoDB Local (`04N NoSQL`) en cada PC (sin puertos VPN extra)
+
+Para persistir los logs de auditoría y métricas (`logs_auditoria`):
+1. Tener instalado y corriendo **MongoDB Community Server** en local en el puerto predeterminado `27017`.
+2. Mantener en `.env`:
+   ```ini
+   MONGO_URI=mongodb://127.0.0.1:27017
+   MONGO_BD=vacunacion_nosql
+   MONGO_TIMEOUT_MS=2000
+   ```
+3. *(Opcional)* Puedes crear índices ejecutando `mongosh < sql/04n_nosql_mongodb.js` (aunque la app Flask crea la colección automáticamente al registrar la primera operación). No requiere abrir puertos en Tailscale porque cada máquina usa su propio MongoDB local.
+
+---
+
 ## Paso 4 — Instalar y ejecutar la app Flask en cada PC (Forma 2)
 
 En cada una de las 3 PCs:
