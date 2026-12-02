@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block titulo %}Datos 01N Central{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:1rem;align-items:center;">
+    <div>
+      <h2 style="margin-bottom:0.2rem;">Datos Consolidados en 01N Central (SQL Server)</h2>
+      <small style="color:#64748b;">
+        Sin datos personales en claro (PII aislada en 02N y 03N) · Consulta en <strong>{{ datos.tiempo_ms }} ms</strong>
+      </small>
+    </div>
+    <span class="badge {{ 'badge-ok' if datos.online else 'badge-err' }}">
+      {{ 'ONLINE' if datos.online else 'OFFLINE' }}
+    </span>
+  </div>
+
+  {% if not datos.online and datos.error %}
+    <div class="aviso-nodo-offline" style="margin-top:0.85rem;">
+      <strong>Nodo fuera de línea:</strong> {{ datos.error }}
+      {% if datos.error_detalle %}
+        <details class="detalle-tecnico">
+          <summary>Ver detalle técnico</summary>
+          <code>{{ datos.error_detalle }}</code>
+        </details>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+
+<div class="rejilla-3" style="margin-bottom:1.25rem;">
+  <div class="kpi">
+    <div class="valor">{{ datos.resumen.total_pacientes_pub }}</div>
+    <div class="etiqueta">Pacientes Públicos (sin nombre ni CI)</div>
+  </div>
+  <div class="kpi">
+    <div class="valor">{{ datos.resumen.total_indices }}</div>
+    <div class="etiqueta">Entradas en <code>indice_paciente</code> (SHA-256)</div>
+  </div>
+  <div class="kpi">
+    <div class="valor">{{ datos.resumen.total_dosis }}</div>
+    <div class="etiqueta">Dosis Consolidadas en 01N</div>
+  </div>
+</div>
+
+<div class="rejilla-2">
+  <div class="tarjeta">
+    <h3><code>paciente_publico</code> (Fragmento Vertical Anonimizado)</h3>
+    <div class="tabla-contenedor">
+      <table>
+        <thead>
+          <tr>
+            <th>UUID Paciente</th>
+            <th>Depto</th>
+            <th>Fecha Nac.</th>
+            <th>Sexo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in datos.pacientes_publicos %}
+            <tr>
+              <td><code>{{ p.id_paciente[:13] }}…</code></td>
+              <td>{{ p.cod_depto }} · {{ p.departamento_nombre }}</td>
+              <td>{{ p.fecha_nac }}</td>
+              <td>{{ p.sexo }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4">Sin registros disponibles.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <h3><code>indice_paciente</code> (Enrutamiento por Hash SHA-256)</h3>
+    <div class="tabla-contenedor">
+      <table>
+        <thead>
+          <tr>
+            <th>CI Hash (SHA-256)</th>
+            <th>UUID Paciente</th>
+            <th>Depto</th>
+            <th>Nodo Origen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for i in datos.indices %}
+            <tr>
+              <td><code>{{ i.ci_hash[:16] }}…</code></td>
+              <td><code>{{ i.id_paciente[:13] }}…</code></td>
+              <td>{{ i.cod_depto }}</td>
+              <td><span class="badge badge-info">{{ i.nodo_origen }}</span></td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4">Sin registros disponibles.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="tarjeta">
+  <h3><code>dosis</code> Consolidadas en 01N Central</h3>
+  <div class="tabla-contenedor">
+    <table>
+      <thead>
+        <tr>
+          <th>UUID Paciente</th>
+          <th>Vacuna</th>
+          <th>Dosis</th>
+          <th>Lote</th>
+          <th>Depto / Centro</th>
+          <th>Fecha (UTC-4)</th>
+          <th>Estado</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in datos.dosis %}
+          <tr>
+            <td><code>{{ d.id_paciente[:13] }}…</code></td>
+            <td>{{ d.vacuna_nombre }}</td>
+            <td>{{ d.nro_dosis }} / {{ d.dosis_esquema }}</td>
+            <td><code>{{ d.nro_lote }}</code></td>
+            <td>{{ d.cod_depto }} · {{ d.centro_nombre }}</td>
+            <td>{{ d.fecha_aplicacion }}</td>
+            <td><span class="badge badge-ok">{{ d.estado }}</span></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7">Sin dosis consolidadas disponibles.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

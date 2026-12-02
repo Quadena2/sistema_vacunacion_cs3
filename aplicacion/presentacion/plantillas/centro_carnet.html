@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block titulo %}T3 · Carnet Digital de Vacunación{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta no-imprimir">
+  <h2>T3 · Consulta de Historial y Carnet Digital</h2>
+  <p style="color:#64748b;font-size:0.9rem;">
+    Consulta el nodo regional del ciudadano (con identidad completa) o conmuta automáticamente a <code>01N Central</code> en modo respaldo si el nodo regional está caído.
+  </p>
+  <form method="GET" style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:flex-end;">
+    <div class="campo" style="flex:1;min-width:220px;margin-bottom:0;">
+      <label for="ci">CI del Ciudadano</label>
+      <input id="ci" name="ci" type="text" required value="{{ ci_buscado }}" placeholder="Prueba: 7001001, 7001002, 6002001, 6002003">
+    </div>
+    <button class="btn btn-primario" type="submit">Generar Carnet</button>
+    {% if resultado %}
+      <button class="btn btn-secundario" type="button" onclick="window.print()">Imprimir / PDF</button>
+    {% endif %}
+  </form>
+</div>
+
+{% if resultado %}
+  <div class="carnet-oficial">
+    <div class="carnet-cabecera">
+      <div>
+        <strong style="font-size:1.1rem;">CARNET DIGITAL DE VACUNACIÓN · BOLIVIA</strong>
+        <div style="font-size:0.82rem;opacity:0.9;">
+          Fuente: {{ resultado.nodo_fuente }} · Consulta en {{ resultado.tiempo_ms }} ms
+        </div>
+      </div>
+      <span class="badge {{ 'badge-ok' if resultado.modo == 'REGIONAL' else 'badge-warn' }}">
+        {{ 'MODO REGIONAL COMPLETO' if resultado.modo == 'REGIONAL' else 'MODO RESPALDO 01N (SIN PII)' }}
+      </span>
+    </div>
+
+    <div class="carnet-cuerpo">
+      <div class="carnet-grid">
+        <div>
+          <h3 style="margin-bottom:0.5rem;">Datos del Ciudadano</h3>
+          <p style="margin:0.25rem 0;">
+            <strong>Nombre completo:</strong>
+            {% if resultado.con_pii %}
+              {{ resultado.paciente.nombre }} {{ resultado.paciente.apellidos }}
+            {% else %}
+              <span class="badge badge-warn">{{ resultado.paciente.nombre }}</span>
+            {% endif %}
+          </p>
+          <p style="margin:0.25rem 0;"><strong>CI:</strong> {{ resultado.paciente.ci }}</p>
+          <p style="margin:0.25rem 0;">
+            <strong>Departamento:</strong> {{ resultado.paciente.departamento_nombre }} ({{ resultado.paciente.cod_depto }})
+            &nbsp;|&nbsp; <strong>Fecha Nac.:</strong> {{ resultado.paciente.fecha_nac }}
+            &nbsp;|&nbsp; <strong>Sexo:</strong> {{ resultado.paciente.sexo }}
+          </p>
+          <p style="margin:0.25rem 0;">
+            <strong>UUID:</strong> <code>{{ resultado.paciente.id_paciente }}</code>
+          </p>
+        </div>
+
+        <div class="carnet-qr">
+          <img src="data:image/png;base64,{{ resultado.qr_base64 }}" alt="QR Carnet Vacunación">
+          <small style="color:#64748b;">Verificación digital</small>
+        </div>
+      </div>
+
+      <hr style="border:none;border-top:1px solid #dce3e8;margin:1.1rem 0;">
+
+      <h3>Estado de Esquema por Vacuna</h3>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:1.1rem;">
+        {% for e in resultado.esquemas %}
+          <div class="kpi" style="min-width:230px;">
+            <div style="font-weight:700;">{{ e.vacuna_nombre }}</div>
+            <div style="font-size:0.84rem;color:#64748b;">{{ e.enfermedad }}</div>
+            <div style="margin-top:0.35rem;">
+              <strong>{{ e.aplicadas }} / {{ e.dosis_esquema }} dosis</strong>
+              <span class="badge {{ 'badge-ok' if e.faltantes == 0 else 'badge-warn' }}" style="margin-left:0.4rem;">
+                {{ e.estado_esquema }}
+              </span>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+
+      <h3>Historial de Dosis Aplicadas</h3>
+      <div class="tabla-contenedor">
+        <table>
+          <thead>
+            <tr>
+              <th>Vacuna</th>
+              <th>Nro. Dosis</th>
+              <th>Lote</th>
+              <th>Depto</th>
+              <th>Centro de Salud</th>
+              <th>Fecha (UTC-4)</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for d in resultado.dosis %}
+              <tr>
+                <td>{{ d.vacuna_nombre }}</td>
+                <td>{{ d.nro_dosis }} de {{ d.dosis_esquema }}</td>
+                <td><code>{{ d.nro_lote }}</code></td>
+                <td>{{ d.cod_depto }}</td>
+                <td>{{ d.centro_nombre }}</td>
+                <td>{{ d.fecha_aplicacion }}</td>
+                <td>
+                  <span class="badge {{ 'badge-ok' if d.estado == 'APLICADA' else 'badge-warn' }}">
+                    {{ d.estado }}
+                  </span>
+                </td>
+              </tr>
+            {% else %}
+              <tr><td colspan="7">Sin dosis registradas todavía.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}

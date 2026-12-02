@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block titulo %}Mis Datos · Nodo {{ datos.nodo }}{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:1rem;align-items:center;">
+    <div>
+      <h2 style="margin-bottom:0.2rem;">Datos Propios del Nodo Regional {{ datos.nodo }}</h2>
+      <small style="color:#64748b;">
+        Motor: <strong>{{ datos.motor }}</strong> · Consulta en <strong>{{ datos.tiempo_ms }} ms</strong>
+      </small>
+    </div>
+    <span class="badge {{ 'badge-ok' if datos.online else 'badge-err' }}">
+      {{ 'ONLINE' if datos.online else 'OFFLINE' }}
+    </span>
+  </div>
+
+  {% if not datos.online and datos.error %}
+    <div class="aviso-nodo-offline" style="margin-top:0.85rem;">
+      <strong>Nodo fuera de línea:</strong> {{ datos.error }}
+      {% if datos.error_detalle %}
+        <details class="detalle-tecnico">
+          <summary>Ver detalle técnico</summary>
+          <code>{{ datos.error_detalle }}</code>
+        </details>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+
+<div class="rejilla-3" style="margin-bottom:1.25rem;">
+  <div class="kpi">
+    <div class="valor">{{ datos.resumen.total_pacientes }}</div>
+    <div class="etiqueta">Ciudadanos en {{ datos.nodo }} (Híbrido)</div>
+  </div>
+  <div class="kpi">
+    <div class="valor">{{ datos.resumen.total_dosis }}</div>
+    <div class="etiqueta">Dosis Registradas en {{ datos.nodo }}</div>
+  </div>
+  <div class="kpi">
+    <div class="valor">{{ datos.resumen.pendientes_sync }}</div>
+    <div class="etiqueta">Pendientes de Réplica a 01N</div>
+  </div>
+</div>
+
+<div class="tarjeta">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem;">
+    <h3 style="margin:0;">Ciudadanos Registrados en {{ datos.nodo }} (<code>paciente_privado</code> + <code>paciente_publico</code>)</h3>
+    <a class="btn btn-primario btn-sm" href="{{ url_for('centro_salud.registrar_paciente') }}">+ Nuevo Ciudadano (T2)</a>
+  </div>
+  <div class="tabla-contenedor">
+    <table>
+      <thead>
+        <tr>
+          <th>CI</th>
+          <th>Nombre Completo</th>
+          <th>Depto</th>
+          <th>Fecha Nac. / Sexo</th>
+          <th>Teléfono</th>
+          <th>Réplica 01N</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in datos.pacientes %}
+          <tr>
+            <td><strong>{{ p.ci }}</strong></td>
+            <td>{{ p.nombre }} {{ p.apellidos }}</td>
+            <td><span class="badge badge-info">{{ p.cod_depto }}</span> {{ p.departamento_nombre }}</td>
+            <td>{{ p.fecha_nac }} · {{ p.sexo }}</td>
+            <td>{{ p.telefono or '—' }}</td>
+            <td>
+              {% if p.sync_01n %}
+                <span class="badge badge-ok">Sincronizado</span>
+              {% else %}
+                <span class="badge badge-warn">Pendiente 01N</span>
+              {% endif %}
+            </td>
+            <td style="white-space:nowrap;">
+              <a class="btn btn-secundario btn-sm" href="{{ url_for('centro_salud.carnet', ci=p.ci) }}">Carnet QR</a>
+              <a class="btn btn-primario btn-sm" href="{{ url_for('centro_salud.registrar_dosis', ci=p.ci) }}">+ Dosis</a>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7">No hay ciudadanos para mostrar.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="tarjeta">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem;">
+    <h3 style="margin:0;">Dosis Aplicadas en {{ datos.nodo }} (Fragmento Horizontal <code>dosis</code>)</h3>
+    <a class="btn btn-primario btn-sm" href="{{ url_for('centro_salud.registrar_dosis') }}">+ Registrar Dosis (T1)</a>
+  </div>
+  <div class="tabla-contenedor">
+    <table>
+      <thead>
+        <tr>
+          <th>CI</th>
+          <th>Ciudadano</th>
+          <th>Vacuna</th>
+          <th>Dosis</th>
+          <th>Lote</th>
+          <th>Depto / Centro</th>
+          <th>Fecha (UTC-4)</th>
+          <th>Réplica 01N</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in datos.dosis %}
+          <tr>
+            <td><strong>{{ d.ci }}</strong></td>
+            <td>{{ d.nombre }} {{ d.apellidos }}</td>
+            <td>{{ d.vacuna_nombre }}</td>
+            <td>{{ d.nro_dosis }} / {{ d.dosis_esquema }}</td>
+            <td><code>{{ d.nro_lote }}</code></td>
+            <td>{{ d.cod_depto }} · {{ d.centro_nombre }}</td>
+            <td>{{ d.fecha_aplicacion }}</td>
+            <td>
+              {% if d.sync_01n %}
+                <span class="badge badge-ok">Sincronizado</span>
+              {% else %}
+                <span class="badge badge-warn">Pendiente 01N</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="8">No hay dosis registradas en este nodo.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="tarjeta">
+  <h3>Centros de Salud de la Macro-Región (<code>centro_salud</code>)</h3>
+  <div class="tabla-contenedor">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Establecimiento</th>
+          <th>Departamento</th>
+          <th>Dirección</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in datos.centros %}
+          <tr>
+            <td>{{ c.id_centro }}</td>
+            <td><strong>{{ c.nombre }}</strong></td>
+            <td><span class="badge badge-info">{{ c.cod_depto }}</span></td>
+            <td>{{ c.direccion }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4">Sin centros disponibles.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

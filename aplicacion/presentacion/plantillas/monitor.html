@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block titulo %}Monitor de 3 Nodos y Sincronización{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:1rem;align-items:center;">
+    <div>
+      <h2 style="margin-bottom:0.25rem;">Estado en Vivo de los 3 Nodos Distribuidos</h2>
+      <small style="color:#64748b;">Última verificación (UTC-4): <span id="monitor-actualizado">{{ estado.actualizado }}</span></small>
+    </div>
+
+    <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
+      <button id="btn-refrescar-monitor" type="button" class="btn btn-secundario">Actualizar estado ahora</button>
+
+      <form method="POST" action="{{ url_for('monitor.sincronizar_manual') }}" style="margin:0;">
+        <button type="submit" class="btn btn-exito">Sincronizar / Conciliar ahora</button>
+      </form>
+
+      <form method="POST" action="{{ url_for('monitor.alternar_modo_automatico') }}" style="margin:0;">
+        {% if worker.activo %}
+          <input type="hidden" name="accion" value="desactivar">
+          <button type="submit" class="btn btn-aviso">Auto-Sync: ON (cada {{ worker.intervalo_seg }}s) · Apagar</button>
+        {% else %}
+          <input type="hidden" name="accion" value="activar">
+          <button type="submit" class="btn btn-primario">Auto-Sync: OFF · Activar</button>
+        {% endif %}
+      </form>
+    </div>
+  </div>
+</div>
+
+<div id="grid-nodos" class="rejilla-3">
+  {% for n in estado.nodos %}
+    <div class="tarjeta nodo-card {{ '' if n.online else 'nodo-offline' }}">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="margin:0;">{{ n.nombre }}</h3>
+        <span class="badge {{ 'badge-ok' if n.online else 'badge-err' }}">
+          {{ 'ONLINE' if n.online else 'OFFLINE' }}
+        </span>
+      </div>
+      <p style="margin:0.35rem 0;font-size:0.85rem;color:#64748b;">
+        {{ n.motor }}<br>{{ n.cobertura }}
+      </p>
+      <p style="margin:0.4rem 0;">
+        <strong>Latencia:</strong> {{ n.latencia_ms }} ms
+      </p>
+      {% if n.error %}
+        <div class="aviso-nodo-offline">
+          <strong>Desconectado:</strong> {{ n.error }}
+          {% if n.error_detalle %}
+            <details class="detalle-tecnico">
+              <summary>Ver detalle técnico</summary>
+              <code>{{ n.error_detalle }}</code>
+            </details>
+          {% endif %}
+        </div>
+      {% endif %}
+      {% if n.conteos %}
+        <ul style="margin:0.5rem 0 0;padding-left:1.1rem;font-size:0.86rem;">
+          {% for tabla, total in n.conteos.items() %}
+            <li><code>{{ tabla }}</code>: <strong>{{ total }}</strong></li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p style="color:#64748b;font-size:0.85rem;">Sin datos (nodo fuera de línea)</p>
+      {% endif %}
+    </div>
+  {% endfor %}
+</div>
+
+<div class="rejilla-2">
+  <div class="tarjeta">
+    <h3>Cola de Contingencia (01N.cola_contingencia)</h3>
+    <div class="tabla-contenedor">
+      <table>
+        <thead>
+          <tr>
+            <th>Lote</th>
+            <th>Depto</th>
+            <th>Vacuna</th>
+            <th>Dosis</th>
+            <th>Estado</th>
+            <th>Registro</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in estado.cola_contingencia %}
+            <tr>
+              <td><code>{{ c.nro_lote }}</code></td>
+              <td>{{ c.cod_depto }}</td>
+              <td>{{ c.vacuna_nombre or c.id_vacuna }}</td>
+              <td>{{ c.nro_dosis }}</td>
+              <td>
+                <span class="badge {{ 'badge-ok' if c.estado_sync == 'SINCRONIZADO' else 'badge-warn' }}">
+                  {{ c.estado_sync }}
+                </span>
+              </td>
+              <td>{{ c.fecha_registro }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="6">No hay eventos registrados en la cola de contingencia.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <h3>Métricas Recientes de Desempeño (ms)</h3>
+    <div class="tabla-contenedor">
+      <table>
+        <thead>
+          <tr>
+            <th>Hora</th>
+            <th>Operación</th>
+            <th>Modo</th>
+            <th>Nodo</th>
+            <th>Tiempo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in estado.metricas %}
+            <tr>
+              <td>{{ m.hora }}</td>
+              <td>{{ m.operacion }}</td>
+              <td><span class="badge badge-info">{{ m.modo }}</span></td>
+              <td>{{ m.nodo }}</td>
+              <td><strong>{{ m.tiempo_ms }} ms</strong></td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5">Ejecuta consultas T1–T3 o A1–A3 para registrar tiempos reales.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='monitor.js') }}"></script>
+{% endblock %}

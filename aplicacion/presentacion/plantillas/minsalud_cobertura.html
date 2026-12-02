@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block titulo %}A1 · Cobertura Nacional{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <h2>A1 · Cobertura de Vacunación Nacional (sobre Réplica 01N Central)</h2>
+  <p style="color:#64748b;font-size:0.9rem;">
+    Consulta ejecutada localmente en <code>01N Central</code> sin afectar los nodos transaccionales regionales.
+    Tiempo de respuesta: <strong>{{ datos.tiempo_ms }} ms</strong>
+  </p>
+
+  <form method="GET" style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:flex-end;">
+    <div class="campo" style="min-width:200px;margin-bottom:0;">
+      <label for="cod_depto">Departamento</label>
+      <select id="cod_depto" name="cod_depto">
+        <option value="">Todos los departamentos</option>
+        {% for d in filtros.departamentos %}
+          <option value="{{ d.cod_depto }}" {{ 'selected' if d.cod_depto == cod_depto_sel else '' }}>
+            {{ d.cod_depto }} — {{ d.nombre }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="campo" style="min-width:240px;margin-bottom:0;">
+      <label for="id_vacuna">Vacuna</label>
+      <select id="id_vacuna" name="id_vacuna">
+        <option value="">Todas las vacunas</option>
+        {% for v in filtros.vacunas %}
+          <option value="{{ v.id_vacuna }}" {{ 'selected' if v.id_vacuna == id_vacuna_sel else '' }}>
+            {{ v.nombre }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <button class="btn btn-primario" type="submit">Filtrar Cobertura</button>
+  </form>
+</div>
+
+<div class="rejilla-3" style="margin-bottom:1.25rem;">
+  <div class="kpi">
+    <div class="valor">{{ datos.resumen.total_dosis }}</div>
+    <div class="etiqueta">Total Dosis Consolidadas (01N)</div>
+  </div>
+  <div class="kpi">
+    <div class="valor">{{ datos.resumen.total_personas }}</div>
+    <div class="etiqueta">Personas Vacunadas (por cruce)</div>
+  </div>
+  <div class="kpi">
+    <div class="valor">{{ datos.resumen.total_completados }}</div>
+    <div class="etiqueta">Esquemas Completados</div>
+  </div>
+</div>
+
+<div class="tarjeta tabla-contenedor">
+  <table>
+    <thead>
+      <tr>
+        <th>Departamento</th>
+        <th>Vacuna</th>
+        <th>Enfermedad</th>
+        <th>Esquema</th>
+        <th>Personas</th>
+        <th>Dosis Aplicadas</th>
+        <th>Completados</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in datos.filas %}
+        <tr>
+          <td><strong>{{ f.cod_depto }}</strong> · {{ f.departamento_nombre }}</td>
+          <td>{{ f.vacuna_nombre }}</td>
+          <td>{{ f.enfermedad }}</td>
+          <td>{{ f.dosis_esquema }} dosis</td>
+          <td>{{ f.personas_vacunadas }}</td>
+          <td>{{ f.total_dosis_aplicadas }}</td>
+          <td><span class="badge badge-ok">{{ f.esquemas_completados }}</span></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7">Sin datos consolidados para los filtros seleccionados.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block titulo %}Registro Nacional de Vacunación{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='estilos.css') }}">
+</head>
+<body>
+  <header class="barra-superior">
+    <div class="marca">
+      <div>
+        Sistema Distribuido de Vacunación
+        <small>Ministerio de Salud y Deportes · 3 Nodos (SQL Server + PostgreSQL)</small>
+      </div>
+    </div>
+
+    {% if session.get('usuario') %}
+      {% set usr = session.get('usuario') %}
+      <nav class="nav-enlaces">
+        {% if usr.rol in ['oriente', 'occidente'] %}
+          <a href="{{ url_for('centro_salud.panel') }}">Inicio</a>
+          <a href="{{ url_for('centro_salud.datos_nodo') }}">Mis Datos ({{ usr.nodo_preferido }})</a>
+          <a href="{{ url_for('centro_salud.registrar_paciente') }}">T2: Paciente</a>
+          <a href="{{ url_for('centro_salud.registrar_dosis') }}">T1: Registrar Dosis</a>
+        {% else %}
+          <a href="{{ url_for('minsalud.cobertura') }}">A1: Cobertura</a>
+          <a href="{{ url_for('minsalud.esquemas_incompletos') }}">A2: Incompletos</a>
+          <a href="{{ url_for('minsalud.rastrear_lotes') }}">A3: Rastreo Lote</a>
+          <a href="{{ url_for('minsalud.catalogo_vacunas') }}">Vacunas (Vertical)</a>
+          <a href="{{ url_for('minsalud.datos_central') }}">Datos 01N</a>
+        {% endif %}
+        <a href="{{ url_for('centro_salud.carnet') }}">T3: Carnet QR</a>
+        <a href="{{ url_for('monitor.panel') }}">Monitor 3 Nodos</a>
+        <span class="usuario-pill">{{ usr.usuario }} ({{ usr.nodo_preferido }})</span>
+        <a href="{{ url_for('autenticacion.salir') }}">Salir</a>
+      </nav>
+    {% endif %}
+  </header>
+
+  <main class="contenedor">
+    {% with mensajes = get_flashed_messages(with_categories=true) %}
+      {% if mensajes %}
+        {% for categoria, texto in mensajes %}
+          <div class="alerta alerta-{{ categoria }} no-imprimir">{{ texto }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    {% block contenido %}{% endblock %}
+  </main>
+</body>
+</html>

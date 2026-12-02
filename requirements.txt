@@ -1,0 +1,9 @@
+Flask>=3.1.0
+# Conector para SQL Server
+pyodbc>=5.5.0   
+# Conector para postgres
+psycopg[binary]>=3.3.0
+# Para las variables de entorno .env
+python-dotenv>=1.2.0
+# Genracion de QR
+qrcode[pil]>=8.2

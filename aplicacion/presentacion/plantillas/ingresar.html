@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block titulo %}Ingresar - Registro de Vacunación{% endblock %}
+
+{% block contenido %}
+<div class="login-caja tarjeta">
+  <h2>Iniciar Sesión por Rol</h2>
+  <p style="color:#64748b;font-size:0.92rem;">
+    Accede según tu nodo operativo (Oriente 02N, Occidente 03N) o analítico (Minsalud 01N).
+  </p>
+
+  <form method="POST" action="{{ url_for('autenticacion.ingresar') }}">
+    <div class="campo">
+      <label for="usuario">Usuario</label>
+      <input id="usuario" name="usuario" type="text" required autofocus placeholder="Ej. oriente">
+    </div>
+    <div class="campo">
+      <label for="clave">Contraseña</label>
+      <input id="clave" name="clave" type="password" required placeholder="••••••••">
+    </div>
+    <button class="btn btn-primario" type="submit" style="width:100%;">Ingresar al Sistema</button>
+  </form>
+
+  <div class="credenciales-demo">
+    <strong>Cuentas configuradas por defecto (editables en <code>.env</code>):</strong>
+    <ul style="margin:0.4rem 0 0;padding-left:1.2rem;">
+      <li><strong>Oriente (02N PostgreSQL):</strong> <code>oriente</code> / <code>oriente2026</code></li>
+      <li><strong>Occidente (03N SQL Server):</strong> <code>occidente</code> / <code>occidente2026</code></li>
+      <li><strong>SEDES / Minsalud (01N Central):</strong> <code>minsalud</code> / <code>minsalud2026</code></li>
+    </ul>
+  </div>
+</div>
+{% endblock %}

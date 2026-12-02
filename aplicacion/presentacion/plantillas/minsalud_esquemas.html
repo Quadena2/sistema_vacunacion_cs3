@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block titulo %}A2 · Esquemas Incompletos{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <h2>A2 · Personas con Esquemas Incompletos</h2>
+  <p style="color:#64748b;font-size:0.9rem;">
+    Calculado en <code>01N Central</code> comparando <code>dosis</code> vs <code>vacuna_operativa.dosis_esquema</code>.
+    Tiempo: <strong>{{ datos.tiempo_ms }} ms</strong>
+  </p>
+
+  <form method="GET" style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;">
+    <div class="campo" style="min-width:220px;margin-bottom:0;">
+      <label for="cod_depto">Departamento</label>
+      <select id="cod_depto" name="cod_depto">
+        <option value="">Todo el país</option>
+        {% for d in filtros.departamentos %}
+          <option value="{{ d.cod_depto }}" {{ 'selected' if d.cod_depto == cod_depto_sel else '' }}>
+            {{ d.cod_depto }} — {{ d.nombre }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <label style="display:flex;align-items:center;gap:0.4rem;margin-top:1.1rem;font-size:0.9rem;cursor:pointer;">
+      <input type="checkbox" name="contacto" value="1" {{ 'checked' if datos.incluir_contacto else '' }}>
+      Consultar contacto privado en nodos regionales (02N / 03N)
+    </label>
+    <button class="btn btn-primario" type="submit" style="margin-top:1.1rem;">Consultar</button>
+  </form>
+</div>
+
+<div class="tarjeta tabla-contenedor">
+  <table>
+    <thead>
+      <tr>
+        <th>ID Paciente (01N)</th>
+        <th>Depto</th>
+        <th>Fecha Nac.</th>
+        <th>Sexo</th>
+        <th>Vacuna</th>
+        <th>Progreso</th>
+        <th>Faltantes</th>
+        <th>Última Dosis</th>
+        {% if datos.incluir_contacto %}
+          <th>Contacto Regional (02N/03N)</th>
+          <th>CI</th>
+          <th>Teléfono</th>
+        {% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in datos.filas %}
+        <tr>
+          <td><code>{{ f.id_paciente[:8] }}…</code></td>
+          <td>{{ f.cod_depto }} · {{ f.departamento_nombre }}</td>
+          <td>{{ f.fecha_nac }}</td>
+          <td>{{ f.sexo }}</td>
+          <td>{{ f.vacuna_nombre }}</td>
+          <td>{{ f.dosis_aplicadas }} / {{ f.dosis_esquema }}</td>
+          <td><span class="badge badge-warn">Falta {{ f.dosis_faltantes }}</span></td>
+          <td>{{ f.ultima_dosis }}</td>
+          {% if datos.incluir_contacto %}
+            <td>{{ f.contacto_nombre }}</td>
+            <td>{{ f.contacto_ci }}</td>
+            <td>{{ f.contacto_telefono }}</td>
+          {% endif %}
+        </tr>
+      {% else %}
+        <tr><td colspan="11">No hay esquemas incompletos para este filtro.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

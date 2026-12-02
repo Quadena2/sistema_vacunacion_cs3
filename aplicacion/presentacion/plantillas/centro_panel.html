@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block titulo %}Panel Centro de Salud{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <h2>{{ session.usuario.nombre_rol }}</h2>
+  <p style="color:#64748b;">
+    Departamentos habilitados:
+    {% for d in catalogos.departamentos %}
+      <span class="badge badge-info">{{ d.cod_depto }} · {{ d.nombre }}</span>
+    {% endfor %}
+    &nbsp;|&nbsp; Catálogos cargados desde: <strong>{{ catalogos.fuente }}</strong>
+  </p>
+  {% if catalogos.advertencia %}
+    <div class="alerta alerta-warning">{{ catalogos.advertencia }}</div>
+  {% endif %}
+</div>
+
+<div class="rejilla-3">
+  <div class="tarjeta">
+    <h3>T2 · Registrar Ciudadano</h3>
+    <p style="font-size:0.9rem;color:#64748b;">
+      Inscribe datos privados y demográficos en tu nodo regional y actualiza el índice sin PII en 01N.
+    </p>
+    <a class="btn btn-primario" href="{{ url_for('centro_salud.registrar_paciente') }}">Ir a Registro (T2)</a>
+  </div>
+
+  <div class="tarjeta">
+    <h3>T1 · Registrar Dosis</h3>
+    <p style="font-size:0.9rem;color:#64748b;">
+      Aplica una vacuna con ACID local o desvío automático a <code>cola_contingencia</code> en 01N.
+    </p>
+    <a class="btn btn-primario" href="{{ url_for('centro_salud.registrar_dosis') }}">Registrar Dosis (T1)</a>
+  </div>
+
+  <div class="tarjeta">
+    <h3>T3 · Carnet Digital QR</h3>
+    <p style="font-size:0.9rem;color:#64748b;">
+      Emite el carnet con esquema completo/pendiente; conmuta a 01N si cae el nodo regional.
+    </p>
+    <a class="btn btn-primario" href="{{ url_for('centro_salud.carnet') }}">Consultar Carnet (T3)</a>
+  </div>
+
+  <div class="tarjeta">
+    <h3>Mis Datos del Nodo ({{ session.usuario.nodo_preferido }})</h3>
+    <p style="font-size:0.9rem;color:#64748b;">
+      Visualiza los pacientes, dosis aplicadas y centros almacenados físicamente en tu nodo regional.
+    </p>
+    <a class="btn btn-secundario" href="{{ url_for('centro_salud.datos_nodo') }}">Ver Mis Datos</a>
+  </div>
+</div>
+{% endblock %}

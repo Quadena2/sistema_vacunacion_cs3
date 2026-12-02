@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block titulo %}A3 · Rastreo Urgente de Lote{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <h2>A3 · Rastreo Distribuido de Lote Observado (Modo Híbrido)</h2>
+  <p style="color:#64748b;font-size:0.9rem;">
+    Intenta primero la consulta distribuida vía <strong>Linked Servers / OPENQUERY</strong> en <code>01N Central</code>;
+    si ODBC no está disponible, ejecuta respaldo paralelo automático desde Flask sobre <code>02N</code> y <code>03N</code>
+    y enriquece con <code>vacuna_regulatoria</code>.
+  </p>
+
+  <form method="GET" style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:flex-end;">
+    <div class="campo" style="flex:1;min-width:240px;margin-bottom:0;">
+      <label for="nro_lote">Número de Lote</label>
+      <input id="nro_lote" name="nro_lote" type="text" required value="{{ nro_lote }}" placeholder="Ej. LOT-2026-X">
+    </div>
+    <button class="btn btn-primario" type="submit">Rastrear en 02N y 03N</button>
+    <a class="btn btn-secundario" href="{{ url_for('minsalud.rastrear_lotes', nro_lote='LOT-2026-X') }}">Probar LOT-2026-X</a>
+  </form>
+</div>
+
+{% if resultado %}
+  <div class="tarjeta">
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;align-items:center;margin-bottom:1rem;">
+      <div>
+        <strong>Lote buscado:</strong> <code>{{ resultado.nro_lote }}</code>
+        &nbsp;|&nbsp; <strong>Registros encontrados:</strong> {{ resultado.filas|length }}
+        &nbsp;|&nbsp; <strong>Tiempo:</strong> {{ resultado.tiempo_ms }} ms
+      </div>
+      <span class="badge {{ 'badge-ok' if resultado.modo == 'LINKED_SERVER_OPENQUERY' else 'badge-info' }}">
+        Método: {{ resultado.modo }}
+      </span>
+    </div>
+
+    <div class="tabla-contenedor">
+      <table>
+        <thead>
+          <tr>
+            <th>CI</th>
+            <th>Ciudadano</th>
+            <th>Teléfono</th>
+            <th>Depto</th>
+            <th>Vacuna / Fabricante (01N)</th>
+            <th>Reg. Sanitario</th>
+            <th>Dosis</th>
+            <th>Fecha (UTC-4)</th>
+            <th>Nodo Fuente</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in resultado.filas %}
+            <tr>
+              <td><strong>{{ f.ci }}</strong></td>
+              <td>{{ f.nombre }} {{ f.apellidos }}</td>
+              <td>{{ f.telefono or '—' }}</td>
+              <td>{{ f.cod_depto }}</td>
+              <td>
+                {{ f.get('vacuna_nombre', 'ID ' ~ f.id_vacuna) }}<br>
+                <small style="color:#64748b;">{{ f.get('fabricante', '') }} ({{ f.get('temp_conservacion', '') }})</small>
+              </td>
+              <td><code>{{ f.get('registro_sanitario', '—') }}</code></td>
+              <td>{{ f.nro_dosis }}</td>
+              <td>{{ f.fecha_aplicacion }}</td>
+              <td><span class="badge badge-info">{{ f.nodo_fuente }}</span></td>
+            </tr>
+          {% else %}
+            <tr><td colspan="9">No se encontraron aplicaciones para el lote indicado.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}

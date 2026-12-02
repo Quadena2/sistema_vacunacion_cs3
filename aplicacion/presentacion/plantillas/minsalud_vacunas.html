@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block titulo %}Vacunas · Fragmentación Vertical{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <h2>Catálogo Nacional de Vacunas (Reconstrucción Vertical en 01N)</h2>
+  <p style="color:#64748b;font-size:0.9rem;">
+    Reconstrucción sin pérdida mediante <code>JOIN</code> por <code>id_vacuna</code> entre
+    <code>vacuna_operativa</code> (replicada en 01N/02N/03N) y <code>vacuna_regulatoria</code> (exclusiva de 01N Central).
+  </p>
+
+  <div class="tabla-contenedor">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Vacuna <small>(operativa)</small></th>
+          <th>Enfermedad <small>(operativa)</small></th>
+          <th>Dosis Esquema <small>(operativa)</small></th>
+          <th>Fabricante <small>(regulatoria · 01N)</small></th>
+          <th>Cadena de Frío <small>(regulatoria · 01N)</small></th>
+          <th>Registro AGEMED <small>(regulatoria · 01N)</small></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in vacunas %}
+          <tr>
+            <td>{{ v.id_vacuna }}</td>
+            <td><strong>{{ v.nombre }}</strong></td>
+            <td>{{ v.enfermedad }}</td>
+            <td><span class="badge badge-info">{{ v.dosis_esquema }} dosis</span></td>
+            <td>{{ v.fabricante }}</td>
+            <td>{{ v.temp_conservacion }}</td>
+            <td><code>{{ v.registro_sanitario }}</code></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7">No hay vacunas cargadas en 01N Central.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

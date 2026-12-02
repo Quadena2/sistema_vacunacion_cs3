@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block titulo %}T2 · Registrar Paciente{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <h2>T2 · Inscripción de Ciudadano (Fragmentación Híbrida)</h2>
+  <p style="color:#64748b;font-size:0.9rem;">
+    Guarda <code>paciente_privado</code> y <code>paciente_publico</code> en el nodo regional correspondiente y registra <code>ci_hash</code> en <code>01N.indice_paciente</code>.
+  </p>
+  {% if catalogos.advertencia %}
+    <div class="alerta alerta-warning">{{ catalogos.advertencia }}</div>
+  {% endif %}
+
+  <form method="POST">
+    <div class="rejilla-2">
+      <div class="campo">
+        <label for="ci">Cédula de Identidad (CI)</label>
+        <input id="ci" name="ci" type="text" required placeholder="Ej. 8899001">
+      </div>
+      <div class="campo">
+        <label for="cod_depto">Departamento de Residencia</label>
+        <select id="cod_depto" name="cod_depto" required>
+          {% for d in catalogos.departamentos %}
+            <option value="{{ d.cod_depto }}">{{ d.cod_depto }} — {{ d.nombre }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo">
+        <label for="nombre">Nombre(s)</label>
+        <input id="nombre" name="nombre" type="text" required>
+      </div>
+      <div class="campo">
+        <label for="apellidos">Apellidos</label>
+        <input id="apellidos" name="apellidos" type="text" required>
+      </div>
+      <div class="campo">
+        <label for="fecha_nac">Fecha de Nacimiento</label>
+        <input id="fecha_nac" name="fecha_nac" type="date" required>
+      </div>
+      <div class="campo">
+        <label for="sexo">Sexo</label>
+        <select id="sexo" name="sexo" required>
+          <option value="M">Masculino (M)</option>
+          <option value="F">Femenino (F)</option>
+        </select>
+      </div>
+      <div class="campo">
+        <label for="telefono">Teléfono</label>
+        <input id="telefono" name="telefono" type="text" placeholder="Ej. 71234567">
+      </div>
+      <div class="campo">
+        <label for="direccion">Dirección</label>
+        <input id="direccion" name="direccion" type="text" placeholder="Zona / Calle">
+      </div>
+    </div>
+    <button class="btn btn-primario" type="submit">Registrar Ciudadano</button>
+  </form>
+
+  {% if resultado %}
+    <div class="alerta alerta-success" style="margin-top:1rem;">
+      <strong>Registro confirmado en {{ resultado.nodo }}</strong> ({{ resultado.tiempo_ms }} ms)<br>
+      UUID generado: <code>{{ resultado.id_paciente }}</code> |
+      Índice 01N actualizado: <strong>{{ 'Sí' if resultado.indice_actualizado else 'Pendiente' }}</strong>
+      <div style="margin-top:0.5rem;">
+        <a class="btn btn-secundario" href="{{ url_for('centro_salud.registrar_dosis', ci=resultado.ci) }}">Aplicar dosis ahora →</a>
+      </div>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}
