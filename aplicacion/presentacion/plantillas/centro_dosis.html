@@ -3,10 +3,11 @@
 
 {% block contenido %}
 <div class="tarjeta">
-  <h2>T1 · Registro de Vacunación (con Tolerancia a Fallos)</h2>
+  <h2>T1 · Registro de Vacunación (con Lote Operativo, Viajeros y Tolerancia a Fallos)</h2>
   <p style="color:#64748b;font-size:0.9rem;">
     Catálogos cargados desde: <strong>{{ catalogos.fuente }}</strong>.
-    Si el nodo regional falla, la dosis se resguarda automáticamente en <code>01N.cola_contingencia</code>.
+    Valida vigencia y estado del lote en <code>lote_operativo</code> local, admite ciudadanos locales y <strong>viajeros de la otra región</strong>
+    (sin FK local a paciente), y desvía a <code>01N.cola_contingencia</code> solo ante caída de red del nodo regional.
   </p>
   {% if catalogos.advertencia %}
     <div class="alerta alerta-warning">{{ catalogos.advertencia }}</div>
@@ -15,11 +16,11 @@
   <form method="POST">
     <div class="rejilla-2">
       <div class="campo">
-        <label for="ci">CI del Ciudadano</label>
-        <input id="ci" name="ci" type="text" required value="{{ ci_inicial }}" placeholder="Ej. 7001001 o 6002001">
+        <label for="ci">CI del Ciudadano (local o viajero)</label>
+        <input id="ci" name="ci" type="text" required value="{{ ci_inicial }}" placeholder="Ej. 7001001 (Oriente) o 6002001 (Occidente)">
       </div>
       <div class="campo">
-        <label for="cod_depto">Departamento de Aplicación</label>
+        <label for="cod_depto">Departamento de Aplicación (Centro Vacunador)</label>
         <select id="cod_depto" name="cod_depto" required>
           {% for d in catalogos.departamentos %}
             <option value="{{ d.cod_depto }}">{{ d.cod_depto }} — {{ d.nombre }}</option>
@@ -27,7 +28,7 @@
         </select>
       </div>
       <div class="campo">
-        <label for="id_vacuna">Vacuna (vacuna_operativa)</label>
+        <label for="id_vacuna">Vacuna (catálogo replicado)</label>
         <select id="id_vacuna" name="id_vacuna" required>
           {% for v in catalogos.vacunas %}
             <option value="{{ v.id_vacuna }}">{{ v.nombre }} ({{ v.enfermedad }} · esquema {{ v.dosis_esquema }} dosis)</option>
@@ -47,8 +48,13 @@
         <input id="nro_dosis" name="nro_dosis" type="number" min="1" max="6" value="1" required>
       </div>
       <div class="campo">
-        <label for="nro_lote">Número de Lote</label>
-        <input id="nro_lote" name="nro_lote" type="text" required placeholder="Ej. LOT-2026-X">
+        <label for="nro_lote">Número de Lote (validado contra <code>lote_operativo</code>)</label>
+        <input id="nro_lote" name="nro_lote" type="text" list="lista-lotes" required placeholder="Ej. LOT-2026-X (prueba bloqueo: LOT-OBS-99)">
+        <datalist id="lista-lotes">
+          {% for l in catalogos.lotes %}
+            <option value="{{ l.nro_lote }}">{{ l.vacuna_nombre }} · {{ l.estado_lote }} (vence {{ l.fecha_vencimiento }})</option>
+          {% endfor %}
+        </datalist>
       </div>
     </div>
     <button class="btn btn-primario" type="submit">Registrar Dosis</button>
@@ -56,7 +62,11 @@
 
   {% if resultado %}
     <div class="alerta {{ 'alerta-success' if resultado.modo == 'REGIONAL' else 'alerta-warning' }}" style="margin-top:1rem;">
-      <strong>Modo de ejecución: {{ resultado.modo }}</strong> ({{ resultado.tiempo_ms }} ms)<br>
+      <strong>Modo de ejecución: {{ resultado.modo }}</strong> ({{ resultado.tiempo_ms }} ms)
+      {% if resultado.es_viajero %}
+        &nbsp;<span class="badge badge-info">VIAJERO · Origen {{ resultado.nodo_origen_paciente }}</span>
+      {% endif %}
+      <br>
       {{ resultado.mensaje }}<br>
       ID Dosis (UUID): <code>{{ resultado.id_dosis }}</code> | Fecha (UTC-4): <strong>{{ resultado.fecha_aplicacion }}</strong>
     </div>

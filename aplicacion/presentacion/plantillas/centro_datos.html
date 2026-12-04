@@ -98,7 +98,7 @@
     <table>
       <thead>
         <tr>
-          <th>CI</th>
+          <th>CI / Tipo</th>
           <th>Ciudadano</th>
           <th>Vacuna</th>
           <th>Dosis</th>
@@ -111,8 +111,21 @@
       <tbody>
         {% for d in datos.dosis %}
           <tr>
-            <td><strong>{{ d.ci }}</strong></td>
-            <td>{{ d.nombre }} {{ d.apellidos }}</td>
+            <td>
+              {% if d.es_viajero or not d.ci %}
+                <span class="badge badge-warn">Viajero</span><br>
+                <small><code>{{ d.id_paciente[:13] }}…</code></small>
+              {% else %}
+                <strong>{{ d.ci }}</strong>
+              {% endif %}
+            </td>
+            <td>
+              {% if d.es_viajero or not d.ci %}
+                <span style="color:#64748b;">PII en nodo de origen (otra región)</span>
+              {% else %}
+                {{ d.nombre }} {{ d.apellidos }}
+              {% endif %}
+            </td>
             <td>{{ d.vacuna_nombre }}</td>
             <td>{{ d.nro_dosis }} / {{ d.dosis_esquema }}</td>
             <td><code>{{ d.nro_lote }}</code></td>
@@ -134,31 +147,72 @@
   </div>
 </div>
 
-<div class="tarjeta">
-  <h3>Centros de Salud de la Macro-Región (<code>centro_salud</code>)</h3>
-  <div class="tabla-contenedor">
-    <table>
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th>Establecimiento</th>
-          <th>Departamento</th>
-          <th>Dirección</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for c in datos.centros %}
+<div class="rejilla-2">
+  <div class="tarjeta">
+    <h3>Fragmento Vertical Local (<code>lote_operativo</code>)</h3>
+    <p style="color:#64748b;font-size:0.84rem;margin-top:0;">
+      Solo columnas operativas (sin contratos, costos ni dictámenes de AGEMED, que residen únicamente en 01N).
+    </p>
+    <div class="tabla-contenedor">
+      <table>
+        <thead>
           <tr>
-            <td>{{ c.id_centro }}</td>
-            <td><strong>{{ c.nombre }}</strong></td>
-            <td><span class="badge badge-info">{{ c.cod_depto }}</span></td>
-            <td>{{ c.direccion }}</td>
+            <th>Lote</th>
+            <th>Vacuna</th>
+            <th>Vencimiento</th>
+            <th>Estado</th>
           </tr>
-        {% else %}
-          <tr><td colspan="4">Sin centros disponibles.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {% for l in datos.lotes %}
+            <tr>
+              <td><code>{{ l.nro_lote }}</code></td>
+              <td>{{ l.vacuna_nombre }}</td>
+              <td>{{ l.fecha_vencimiento }}</td>
+              <td>
+                {% if l.estado_lote == 'ACTIVO' %}
+                  <span class="badge badge-ok">ACTIVO</span>
+                {% elif l.estado_lote == 'BLOQUEADO' %}
+                  <span class="badge badge-err">BLOQUEADO</span>
+                {% else %}
+                  <span class="badge badge-warn">{{ l.estado_lote }}</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4">Sin lotes operativos disponibles.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <h3>Centros de Salud de la Macro-Región (<code>centro_salud</code>)</h3>
+    <div class="tabla-contenedor">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Establecimiento</th>
+            <th>Depto</th>
+            <th>Dirección</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in datos.centros %}
+            <tr>
+              <td>{{ c.id_centro }}</td>
+              <td><strong>{{ c.nombre }}</strong></td>
+              <td><span class="badge badge-info">{{ c.cod_depto }}</span></td>
+              <td>{{ c.direccion }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4">Sin centros disponibles.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
 {% endblock %}

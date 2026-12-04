@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from decimal import Decimal
 from time import perf_counter
 from typing import Any, Iterator
 import uuid
@@ -22,6 +23,31 @@ class ErrorConexionNodo(Exception):
         super().__init__(f"Nodo {nodo} inaccesible: {causa}")
 
 
+class ErrorIntegridadDatos(Exception):
+    """Error lanzado ante violaciones de integridad (FK, CHECK, UNIQUE) o datos inválidos."""
+
+    def __init__(self, nodo: str, causa: str) -> None:
+        self.nodo = nodo
+        self.causa = causa
+        super().__init__(f"Error de integridad/validación en {nodo}: {causa}")
+
+
+def _es_error_integridad_pyodbc(exc: pyodbc.Error) -> bool:
+    """Distingue errores de integridad/datos (SQLSTATE 22xxx/23xxx) de fallos de conexión."""
+    if isinstance(exc, (pyodbc.IntegrityError, pyodbc.DataError)):
+        return True
+    sqlstate = str(exc.args[0]) if exc.args else ""
+    return sqlstate.startswith(("22", "23"))
+
+
+def _es_error_integridad_psycopg(exc: psycopg.Error) -> bool:
+    """Distingue errores de integridad/datos (SQLSTATE 22xxx/23xxx) de fallos de conexión."""
+    if isinstance(exc, (psycopg.IntegrityError, psycopg.DataError)):
+        return True
+    sqlstate = getattr(exc, "sqlstate", None) or ""
+    return str(sqlstate).startswith(("22", "23"))
+
+
 def filas_a_dict(cursor: Any) -> list[dict[str, Any]]:
     """Convierte las filas de un cursor pyodbc o psycopg a una lista de diccionarios."""
     if not cursor.description:
@@ -34,6 +60,8 @@ def filas_a_dict(cursor: Any) -> list[dict[str, Any]]:
             valor = fila[indice]
             if isinstance(valor, uuid.UUID):
                 valor = str(valor)
+            elif isinstance(valor, Decimal):
+                valor = float(valor)
             registro[nombre_col] = valor
         resultado.append(registro)
     return resultado
@@ -102,6 +130,8 @@ class GestorConexiones:
                     conn.rollback()
                 except pyodbc.Error:
                     pass
+            if _es_error_integridad_pyodbc(exc):
+                raise ErrorIntegridadDatos("01N", str(exc)) from exc
             raise ErrorConexionNodo("01N", str(exc)) from exc
         finally:
             if conn is not None:
@@ -131,6 +161,8 @@ class GestorConexiones:
                     conn.rollback()
                 except psycopg.Error:
                     pass
+            if _es_error_integridad_psycopg(exc):
+                raise ErrorIntegridadDatos("02N", str(exc)) from exc
             raise ErrorConexionNodo("02N", str(exc)) from exc
         finally:
             if conn is not None:
@@ -165,6 +197,8 @@ class GestorConexiones:
                     conn.rollback()
                 except pyodbc.Error:
                     pass
+            if _es_error_integridad_pyodbc(exc):
+                raise ErrorIntegridadDatos("03N", str(exc)) from exc
             raise ErrorConexionNodo("03N", str(exc)) from exc
         finally:
             if conn is not None:

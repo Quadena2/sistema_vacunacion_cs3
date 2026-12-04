@@ -35,6 +35,7 @@ def sincronizar_manual():
     if resumen["errores"]:
         flash(
             f"Sincronización parcial ({resumen['tiempo_ms']} ms): "
+            f"{resumen.get('lotes_replicados', 0)} lotes op, "
             f"{resumen['pacientes_replicados']} pac, {resumen['dosis_replicadas']} dosis, "
             f"{resumen['cola_conciliada']} conciliadas. Avisos: {' | '.join(resumen['errores'])}",
             "warning",
@@ -42,6 +43,7 @@ def sincronizar_manual():
     else:
         flash(
             f"Sincronización completa ({resumen['tiempo_ms']} ms): "
+            f"{resumen.get('lotes_replicados', 0)} lotes operativos, "
             f"{resumen['pacientes_replicados']} pacientes y {resumen['dosis_replicadas']} dosis replicadas; "
             f"{resumen['cola_conciliada']} registros conciliados desde cola_contingencia.",
             "success",

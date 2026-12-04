@@ -1,4 +1,4 @@
-"""Servicio de historial y carnet digital de vacunación (T3 con failover a 01N y QR)."""
+"""Servicio de historial y carnet digital de vacunación (T3 con viajeros, failover a 01N y QR)."""
 
 from __future__ import annotations
 
@@ -40,6 +40,20 @@ class ServicioCarnet:
         return base64.b64encode(buffer.getvalue()).decode("ascii")
 
     @staticmethod
+    def _unificar_dosis(*listas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Combina dosis de múltiples nodos sin duplicar por id_dosis, ordenadas cronológicamente."""
+        por_id: dict[str, dict[str, Any]] = {}
+        for lista in listas:
+            for d in lista:
+                did = str(d["id_dosis"])
+                if did not in por_id:
+                    por_id[did] = d
+        return sorted(
+            por_id.values(),
+            key=lambda item: (str(item.get("fecha_aplicacion", "")), int(item.get("nro_dosis", 0))),
+        )
+
+    @staticmethod
     def _resumir_esquemas(dosis_lista: list[dict[str, Any]]) -> list[dict[str, Any]]:
         agrupado: dict[int, dict[str, Any]] = {}
         for d in dosis_lista:
@@ -67,13 +81,13 @@ class ServicioCarnet:
             otro = "03N" if indice["nodo_origen"] == "02N" else "02N"
             return [indice["nodo_origen"], otro]
         if rol == "oriente":
-            return ["02N"]
+            return ["02N", "03N"]
         if rol == "occidente":
-            return ["03N"]
+            return ["03N", "02N"]
         return ["02N", "03N"]
 
     def consultar_carnet_por_ci(self, ci: str, rol: str) -> dict[str, Any]:
-        """Consulta historial T3 en nodo regional y conmuta a 01N Central ante caída."""
+        """Consulta historial T3 en nodo regional (+ dosis interregionales/cola) y conmuta a 01N ante caída."""
         inicio = perf_counter()
         ci_limpio = ci.strip()
         if not ci_limpio:
@@ -90,28 +104,42 @@ class ServicioCarnet:
         candidatos = self._nodos_candidatos(indice, rol)
         errores_regionales: dict[str, str] = {}
 
-        # 1. Intentar lectura completa (con PII) desde nodo regional
+        # 1. Intentar lectura completa (con PII) desde el nodo regional dueño del ciudadano
         for codigo in candidatos:
             repo = self.repo_oriente if codigo == "02N" else self.repo_occidente
             try:
                 paciente = repo.buscar_paciente_por_ci(ci_limpio)
                 if paciente:
-                    dosis = repo.obtener_dosis_por_paciente(paciente["id_paciente"])
+                    id_pac = paciente["id_paciente"]
+                    dosis_locales = repo.obtener_dosis_por_paciente(id_pac)
+
+                    # Complementar con dosis aplicadas como viajero en la otra región o consolidadas/pendientes en 01N
+                    otro_codigo = "03N" if codigo == "02N" else "02N"
+                    otro_repo = self.repo_occidente if otro_codigo == "03N" else self.repo_oriente
+                    dosis_otra_region: list[dict[str, Any]] = []
+                    try:
+                        dosis_otra_region = otro_repo.obtener_dosis_por_paciente(id_pac)
+                    except ErrorConexionNodo:
+                        dosis_otra_region = []
+
+                    dosis_central: list[dict[str, Any]] = []
                     pendientes_cola: list[dict[str, Any]] = []
                     if central_online:
                         try:
+                            dosis_central = self.repo_central.obtener_dosis_por_paciente(id_pac)
                             pendientes_cola = (
-                                self.repo_central.obtener_dosis_contingencia_pendientes_paciente(
-                                    paciente["id_paciente"]
-                                )
+                                self.repo_central.obtener_dosis_contingencia_pendientes_paciente(id_pac)
                             )
                         except ErrorConexionNodo:
+                            dosis_central = []
                             pendientes_cola = []
 
-                    todas_dosis = dosis + pendientes_cola
+                    todas_dosis = self._unificar_dosis(
+                        dosis_locales, dosis_otra_region, dosis_central, pendientes_cola
+                    )
                     esquemas = self._resumir_esquemas(todas_dosis)
                     qr_texto = (
-                        f"CARNET-VAC-BOL|ID:{paciente['id_paciente']}|CI:{paciente['ci']}|"
+                        f"CARNET-VAC-BOL|ID:{id_pac}|CI:{paciente['ci']}|"
                         f"DEPTO:{paciente['cod_depto']}|DOSIS:{len(todas_dosis)}|FUENTE:{codigo}"
                     )
                     ms = (perf_counter() - inicio) * 1000
@@ -130,7 +158,7 @@ class ServicioCarnet:
             except ErrorConexionNodo as exc:
                 errores_regionales[codigo] = exc.causa
 
-        # 2. Failover a 01N Central si el nodo regional correspondiente cayó
+        # 2. Failover a 01N Central si el nodo regional dueño del ciudadano cayó
         if indice and errores_regionales:
             try:
                 pac_pub = self.repo_central.obtener_paciente_publico(indice["id_paciente"])
@@ -139,7 +167,7 @@ class ServicioCarnet:
                     dosis_cola = self.repo_central.obtener_dosis_contingencia_pendientes_paciente(
                         indice["id_paciente"]
                     )
-                    todas_dosis = dosis_central + dosis_cola
+                    todas_dosis = self._unificar_dosis(dosis_central, dosis_cola)
                     esquemas = self._resumir_esquemas(todas_dosis)
                     qr_texto = (
                         f"CARNET-RESPALDO-01N|ID:{pac_pub['id_paciente']}|"

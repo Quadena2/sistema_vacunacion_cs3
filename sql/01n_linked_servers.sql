@@ -57,29 +57,57 @@ GO
 
 -- ------------------------------------------------------------------------------
 -- 3. Prueba de conectividad y Consulta Distribuida A3 (Anexo 9.2)
+--    Usa LEFT JOIN (viajeros), suma cola_contingencia PENDIENTE y cruza con lote_regulatorio.
 -- ------------------------------------------------------------------------------
 -- EXEC master.dbo.sp_testlinkedserver @servername = N'02N_ORIENTE_PG';
 -- EXEC master.dbo.sp_testlinkedserver @servername = N'03N_OCCIDENTE';
 
-SELECT
-    CAST(p.id_paciente AS varchar(36)) AS id_paciente,
-    p.ci, p.nombre, p.apellidos, p.telefono,
-    d.cod_depto, d.id_vacuna, d.nro_dosis, d.nro_lote, d.fecha_aplicacion
-FROM [03N_OCCIDENTE].vacunacion_occidente.dbo.paciente_privado p
-INNER JOIN [03N_OCCIDENTE].vacunacion_occidente.dbo.dosis d
-    ON p.id_paciente = d.id_paciente
-WHERE d.nro_lote = 'LOT-2026-X'
-UNION ALL
-SELECT
-    id_paciente, ci, nombre, apellidos, telefono,
-    cod_depto, id_vacuna, nro_dosis, nro_lote, fecha_aplicacion
-FROM OPENQUERY([02N_ORIENTE_PG], '
+USE vacunacion_central;
+GO
+
+WITH dosis_lote AS (
     SELECT
-        p.id_paciente::varchar(36) AS id_paciente,
+        CAST(d.id_paciente AS varchar(36)) AS id_paciente,
         p.ci, p.nombre, p.apellidos, p.telefono,
-        d.cod_depto, d.id_vacuna, d.nro_dosis, d.nro_lote, d.fecha_aplicacion
-    FROM paciente_privado p
-    INNER JOIN dosis d ON p.id_paciente = d.id_paciente
-    WHERE d.nro_lote = ''LOT-2026-X''
-');
+        d.cod_depto, d.id_vacuna, d.nro_dosis, d.nro_lote, d.fecha_aplicacion,
+        '03N Occidente (Linked Server)' AS nodo_fuente
+    FROM [03N_OCCIDENTE].vacunacion_occidente.dbo.dosis d
+    LEFT JOIN [03N_OCCIDENTE].vacunacion_occidente.dbo.paciente_privado p
+        ON p.id_paciente = d.id_paciente
+    WHERE d.nro_lote = 'LOT-2026-X'
+    UNION ALL
+    SELECT
+        id_paciente, ci, nombre, apellidos, telefono,
+        cod_depto, id_vacuna, nro_dosis, nro_lote, fecha_aplicacion,
+        '02N Oriente (OPENQUERY)' AS nodo_fuente
+    FROM OPENQUERY([02N_ORIENTE_PG], '
+        SELECT
+            d.id_paciente::varchar(36) AS id_paciente,
+            p.ci, p.nombre, p.apellidos, p.telefono,
+            d.cod_depto, d.id_vacuna, d.nro_dosis, d.nro_lote, d.fecha_aplicacion
+        FROM dosis d
+        LEFT JOIN paciente_privado p ON p.id_paciente = d.id_paciente
+        WHERE d.nro_lote = ''LOT-2026-X''
+    ')
+    UNION ALL
+    SELECT
+        CAST(c.id_paciente AS varchar(36)) AS id_paciente,
+        NULL AS ci, NULL AS nombre, NULL AS apellidos, NULL AS telefono,
+        c.cod_depto, c.id_vacuna, c.nro_dosis, c.nro_lote, c.fecha_aplicacion,
+        '01N Cola Contingencia (PENDIENTE)' AS nodo_fuente
+    FROM dbo.cola_contingencia c
+    WHERE c.nro_lote = 'LOT-2026-X' AND c.estado_sync = 'PENDIENTE'
+)
+SELECT
+    dl.*,
+    v.nombre AS vacuna_nombre,
+    lr.fabricante,
+    lr.temp_conservacion,
+    lr.registro_sanitario,
+    lr.proveedor,
+    lr.nro_contrato,
+    lr.dictamen_calidad
+FROM dosis_lote dl
+LEFT JOIN dbo.vacuna v ON dl.id_vacuna = v.id_vacuna
+LEFT JOIN dbo.lote_regulatorio lr ON dl.nro_lote = lr.nro_lote;
 GO

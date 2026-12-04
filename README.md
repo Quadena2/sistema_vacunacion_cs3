@@ -8,14 +8,14 @@ Sistema web distribuido en **Python / Flask** con arquitectura en **3 capas** so
 
 | Nodo | Motor | Cobertura | Puerto | Rol y Fragmentos |
 | :--- | :--- | :--- | :--- | :--- |
-| **`01N Central`** | SQL Server | Nacional (9 deptos) | `1433` | Coordinador y analítica (`A1`, `A2`, `A3`). Contiene `departamento`, `vacuna_operativa`, **`vacuna_regulatoria`** (vertical exclusiva), `centro_salud`, `paciente_publico` (sin PII), `dosis`, `indice_paciente` (`ci_hash` SHA-256) y `cola_contingencia`. |
-| **`02N Oriente`** | PostgreSQL 17 | `SC`, `BE`, `PD`, `CB` | `5432` | Transaccional regional. Contiene `departamento`, `vacuna_operativa`, `centro_salud` (horizontal), `paciente_privado` + `paciente_publico` (híbrido) y `dosis` (horizontal). |
-| **`03N Occidente`** | SQL Server | `LP`, `OR`, `PT`, `CH`, `TJ` | `1433` | Transaccional regional con la misma estructura de fragmentos que `02N` para Occidente. |
+| **`01N Central`** | SQL Server | Nacional (9 deptos) | `1433` | Coordinador y analítica (`A1`, `A2`, `A3`). Contiene `departamento`, `vacuna` (catálogo completo), `lote_operativo`, **`lote_regulatorio`** (vertical exclusiva AGEMED), `centro_salud`, `paciente_publico` (sin PII), `dosis`, `indice_paciente` (`ci_hash` SHA-256) y `cola_contingencia`. |
+| **`02N Oriente`** | PostgreSQL 17 | `SC`, `BE`, `PD`, `CB` | `5432` | Transaccional regional (instancia Flask local). Contiene `departamento`, `vacuna`, `lote_operativo` (vertical operativo), `centro_salud` (horizontal), `paciente_privado` + `paciente_publico` (híbrido con rol SQL `rol_analitica_oriente`) y `dosis` (horizontal por centro vacunador, sin FK local a paciente para viajeros). |
+| **`03N Occidente`** | SQL Server | `LP`, `OR`, `PT`, `CH`, `TJ` | `1433` | Transaccional regional (instancia Flask local) con la misma estructura de fragmentos que `02N` y rol SQL `rol_analitica_occidente` para Occidente. |
 | **`04N NoSQL`** | MongoDB (Local) | Local por PC | `27017` | Almacenamiento documental (`vacunacion_nosql.logs_auditoria`) para persistir logs de auditoría, métricas de latencia y eventos de contingencia/failover en JSON. |
 
-* **Fragmentación Horizontal:** `dosis` y `centro_salud` por `cod_depto` (reglas `CHECK` excluyentes en `02N` y `03N`).
-* **Fragmentación Vertical:** `vacuna` dividida en `vacuna_operativa` (regiones + `01N`) y `vacuna_regulatoria` (exclusiva en `01N`), reconstruible mediante `JOIN` por `id_vacuna` (vista `dbo.vacuna` en `01N`).
-* **Fragmentación Híbrida:** `paciente` dividido verticalmente en `paciente_privado` (resguardado solo en regiones) vs. `paciente_publico` (anonimizado en `01N`), y horizontalmente por región.
+* **Fragmentación Horizontal:** `dosis` y `centro_salud` por `cod_depto` del centro vacunador (reglas `CHECK` excluyentes en `02N` y `03N`, sin FK local `dosis.id_paciente → paciente_publico` para permitir vacunar viajeros interregionales con autonomía local).
+* **Fragmentación Vertical:** `lote_vacuna` dividida en `lote_operativo` (regiones + `01N` para validar vigencia/bloqueo en `T1`) y `lote_regulatorio` (exclusiva en `01N` con contratos, costos USD, cadena de frío y dictámenes AGEMED), reconstruible sin pérdida mediante `JOIN` por `nro_lote` (vista `dbo.lote_vacuna` en `01N`). `vacuna` se replica completa en los 3 nodos junto con `departamento`.
+* **Fragmentación Híbrida:** `paciente` dividido verticalmente en `paciente_privado` (resguardado solo en regiones) vs. `paciente_publico` (con permisos SQL diferenciados en regiones y consolidado anonimizado en `01N`), y horizontalmente por región.
 
 ---
 
@@ -30,11 +30,11 @@ aplicacion/
 
 ### Módulos principales
 * **`T2` Registrar Ciudadano (`/centro/paciente`):** inserción ACID regional + registro de `ci_hash` en `01N.indice_paciente`.
-* **`T1` Registrar Dosis (`/centro/dosis`):** inserción regional con desvío automático a `01N.cola_contingencia` si cae el nodo regional.
-* **`T3` Carnet Digital QR (`/centro/carnet`):** cálculo automático de esquema completo/incompleto según fabricante (`dosis_esquema`), generación de código QR PNG y **modo respaldo `01N` sin PII** cuando cae el nodo regional.
-* **Mis Datos (`/centro/datos` y `/minsalud/datos`):** inspección en vivo de los registros propios almacenados en `02N`, `03N` o `01N`.
+* **`T1` Registrar Dosis (`/centro/dosis`):** validación contra `lote_operativo` (rechaza lotes bloqueados/vencidos), soporte a viajeros interregionales e inserción regional ACID con desvío a `01N.cola_contingencia` solo ante errores de red.
+* **`T3` Carnet Digital QR (`/centro/carnet`):** cálculo automático de esquema completo/incompleto unificando dosis de ambas regiones (viajeros) + cola, generación de QR PNG y **modo respaldo `01N` sin PII** cuando cae el nodo regional.
+* **Mis Datos (`/centro/datos` y `/minsalud/datos`):** inspección en vivo de los registros propios almacenados en `02N`, `03N` (incluyendo `lote_operativo` y dosis de viajeros) o `01N`.
 * **`A1` Cobertura (`/minsalud/cobertura`) y `A2` Esquemas Incompletos (`/minsalud/esquemas`):** analítica sobre réplicas consolidadas en `01N` (con consulta opcional de contacto en `02N`/`03N`).
-* **`A3` Rastreo de Lote Híbrido (`/minsalud/lotes`):** intenta primero `OPENQUERY` + T-SQL distribuido desde `01N` y respalda automáticamente con consulta paralela desde Flask enriquecida con `vacuna_regulatoria`.
+* **`A3` Rastreo de Lote Híbrido (`/minsalud/lotes`) y Lotes Vertical (`/minsalud/lotes-vertical`):** intenta primero `OPENQUERY` + T-SQL distribuido desde `01N` y respalda en paralelo desde Flask incluyendo `cola_contingencia (PENDIENTE)`, resolución de viajeros y enriquecimiento con `lote_regulatorio`.
 * **Logs MongoDB (`/nosql`):** visor de logs de auditoría en formato JSON persistidos en `logs_auditoria` (con filtros por operación y estado).
 * **Monitor de Nodos (`/monitor`):** estado `ONLINE`/`OFFLINE` de los 4 nodos (`01N`, `02N`, `03N`, `04N`), latencia en `ms`, conteos, métricas persistentes, botón manual **"Sincronizar / Conciliar ahora"** e interruptor opcional para *worker* automático.
 
@@ -55,7 +55,7 @@ aplicacion/
 1. Abrir **SQL Server Configuration Manager** → *SQL Server Network Configuration* → *Protocols for SQLEXPRESS* (o `MSSQLSERVER`) y habilitar **TCP/IP**.
 2. En **TCP/IP → Properties → IP Addresses → IPAll**: dejar `TCP Dynamic Ports` vacío y establecer **`TCP Port = 1433`**. Iniciar **SQL Server Browser** y reiniciar el servicio SQL Server.
 3. En SSMS: clic derecho en el servidor → *Properties* → *Security* → activar **SQL Server and Windows Authentication mode** (Modo Mixto) y reiniciar SQL Server.
-4. Ejecutar [sql/01n_central_sqlserver.sql](sql/01n_central_sqlserver.sql) para crear `vacunacion_central`, sus 8 tablas, la vista `dbo.vacuna` y los datos semilla.
+4. Ejecutar [sql/01n_central_sqlserver.sql](sql/01n_central_sqlserver.sql) para crear `vacunacion_central`, sus 9 tablas, la vista `dbo.lote_vacuna` y los datos semilla.
 5. En *Security → Logins*, crear un usuario SQL remoto (ej. `vacunacion_user`) con contraseña segura y rol `db_owner` sobre `vacunacion_central`.
 6. En **Firewall de Windows**, crear regla de entrada para **TCP `1433`** aplicada a **los 3 perfiles** (Dominio, Privado y Público).
 7. *(Opcional para `A3` con `OPENQUERY` nativo):* instalar **psqlODBC (64-bit)** en PC 1, reemplazar IPs/claves en [sql/01n_linked_servers.sql](sql/01n_linked_servers.sql) y ejecutarlo en `01N`. *(Si no se configura, Flask activa automáticamente `RESPALDO_FLASK_PARALELO`.)*
@@ -79,7 +79,7 @@ aplicacion/
 
 ### PC 3 — `03N Occidente` (SQL Server, Puerto `1433`)
 1. Habilitar **TCP/IP** con puerto fijo **`1433`** en **IPAll**, iniciar **SQL Server Browser** y activar **Modo Mixto (SQL Server Auth)** igual que en PC 1.
-2. Ejecutar [sql/03n_occidente_sqlserver.sql](sql/03n_occidente_sqlserver.sql) para crear `vacunacion_occidente` con sus 6 tablas y datos semilla.
+2. Ejecutar [sql/03n_occidente_sqlserver.sql](sql/03n_occidente_sqlserver.sql) para crear `vacunacion_occidente` con sus 7 tablas, rol analítico `rol_analitica_occidente` y datos semilla.
 3. Crear el login SQL remoto (ej. `vacunacion_user`) con rol `db_owner` sobre `vacunacion_occidente` y abrir **TCP `1433`** en Firewall (Dominio, Privado y Público).
 
 ### Todas las PCs — `04N NoSQL` (MongoDB Local, Puerto `27017`)

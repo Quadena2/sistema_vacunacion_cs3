@@ -6,8 +6,9 @@
   <h2>A3 · Rastreo Distribuido de Lote Observado (Modo Híbrido)</h2>
   <p style="color:#64748b;font-size:0.9rem;">
     Intenta primero la consulta distribuida vía <strong>Linked Servers / OPENQUERY</strong> en <code>01N Central</code>;
-    si ODBC no está disponible, ejecuta respaldo paralelo automático desde Flask sobre <code>02N</code> y <code>03N</code>
-    y enriquece con <code>vacuna_regulatoria</code>.
+    si ODBC no está disponible, ejecuta respaldo paralelo automático sobre <code>02N</code>, <code>03N</code> y
+    <code>01N.cola_contingencia (PENDIENTE)</code>, resuelve viajeros vía <code>indice_paciente</code> y enriquece con
+    el fragmento vertical exclusivo <code>lote_regulatorio</code>.
   </p>
 
   <form method="GET" style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:flex-end;">
@@ -15,12 +16,35 @@
       <label for="nro_lote">Número de Lote</label>
       <input id="nro_lote" name="nro_lote" type="text" required value="{{ nro_lote }}" placeholder="Ej. LOT-2026-X">
     </div>
-    <button class="btn btn-primario" type="submit">Rastrear en 02N y 03N</button>
+    <button class="btn btn-primario" type="submit">Rastrear en 02N, 03N y Cola 01N</button>
     <a class="btn btn-secundario" href="{{ url_for('minsalud.rastrear_lotes', nro_lote='LOT-2026-X') }}">Probar LOT-2026-X</a>
   </form>
 </div>
 
 {% if resultado %}
+  {% if resultado.lote_info %}
+    <div class="tarjeta" style="border-left:4px solid #0f766e;">
+      <h3 style="margin-top:0;">Expediente Regulatorio del Lote (<code>01N.lote_regulatorio</code> ⋈ <code>lote_operativo</code>)</h3>
+      <div class="rejilla-3" style="font-size:0.9rem;">
+        <div>
+          <strong>Lote:</strong> <code>{{ resultado.lote_info.nro_lote }}</code><br>
+          <strong>Vacuna:</strong> {{ resultado.lote_info.vacuna_nombre }}<br>
+          <strong>Estado / Venc.:</strong> {{ resultado.lote_info.estado_lote }} ({{ resultado.lote_info.fecha_vencimiento }})
+        </div>
+        <div>
+          <strong>Fabricante:</strong> {{ resultado.lote_info.fabricante }}<br>
+          <strong>Cadena de Frío:</strong> {{ resultado.lote_info.temp_conservacion }}<br>
+          <strong>Reg. AGEMED:</strong> <code>{{ resultado.lote_info.registro_sanitario }}</code>
+        </div>
+        <div>
+          <strong>Proveedor:</strong> {{ resultado.lote_info.proveedor }}<br>
+          <strong>Contrato / Costo:</strong> <code>{{ resultado.lote_info.nro_contrato }}</code> (${{ '%.2f'|format(resultado.lote_info.costo_unitario_usd) }} USD)<br>
+          <strong>Dictamen:</strong> {{ resultado.lote_info.dictamen_calidad }}
+        </div>
+      </div>
+    </div>
+  {% endif %}
+
   <div class="tarjeta">
     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;align-items:center;margin-bottom:1rem;">
       <div>
@@ -62,7 +86,11 @@
               <td><code>{{ f.get('registro_sanitario', '—') }}</code></td>
               <td>{{ f.nro_dosis }}</td>
               <td>{{ f.fecha_aplicacion }}</td>
-              <td><span class="badge badge-info">{{ f.nodo_fuente }}</span></td>
+              <td>
+                <span class="badge {{ 'badge-warn' if 'Contingencia' in f.nodo_fuente or f.get('es_viajero') else 'badge-info' }}">
+                  {{ f.nodo_fuente }}
+                </span>
+              </td>
             </tr>
           {% else %}
             <tr><td colspan="9">No se encontraron aplicaciones para el lote indicado.</td></tr>

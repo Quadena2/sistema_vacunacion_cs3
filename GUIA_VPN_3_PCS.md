@@ -8,7 +8,7 @@ Esta guía detalla cómo configurar los **3 nodos nativos (sin Docker)** conecta
 
 | Nodo | Motor | Rol / Departamentos | Puerto | PC |
 | :--- | :--- | :--- | :--- | :--- |
-| **`01N Central`** | SQL Server | Coordinador, analítica, `vacuna_regulatoria`, `cola_contingencia` | `1433` | PC 1 (`100.x.x.1`) |
+| **`01N Central`** | SQL Server | Coordinador, analítica, `lote_regulatorio`, `cola_contingencia` | `1433` | PC 1 (`100.x.x.1`) |
 | **`02N Oriente`** | PostgreSQL 17 | Regional Oriente (`SC`, `BE`, `PD`, `CB`) | `5432` | PC 2 (`100.x.x.2`) |
 | **`03N Occidente`** | SQL Server | Regional Occidente (`LP`, `OR`, `PT`, `CH`, `TJ`) | `1433` | PC 3 (`100.x.x.3`) |
 
@@ -28,7 +28,7 @@ Esta guía detalla cómo configurar los **3 nodos nativos (sin Docker)** conecta
 2. **Habilitar Modo Mixto y crear login SQL remoto:**
    * En SSMS: clic derecho en el servidor → *Properties* → *Security* → marcar **SQL Server and Windows Authentication mode**.
    * Reiniciar el servicio SQL Server.
-   * Ejecutar `sql/01n_central_sqlserver.sql` para crear `vacunacion_central` con sus 8 tablas y datos semilla.
+   * Ejecutar `sql/01n_central_sqlserver.sql` para crear `vacunacion_central` con sus 9 tablas, la vista `dbo.lote_vacuna` y datos semilla.
    * En *Security → Logins*, crear el usuario SQL (ej. `vacunacion_user`) con contraseña segura y rol `db_owner` sobre `vacunacion_central`.
 3. **Firewall de Windows:**
    * Crear regla de entrada para puerto **TCP `1433`** aplicada a **los 3 perfiles** (Dominio, Privado y Público — las interfaces VPN suelen quedar como red Pública).
@@ -116,9 +116,10 @@ En cada una de las 3 PCs:
 ## Paso 5 — Checklist de pruebas en vivo (Día de la defensa)
 
 1. **Verificar salud (`/monitor`):** confirmar que `01N Central`, `02N Oriente` y `03N Occidente` aparezcan **ONLINE** con latencia en `ms` y conteos de tablas.
-2. **Operación normal:**
-   * Ingresar como `oriente` (`oriente2026`) → revisar **Mis Datos (02N)**, registrar un ciudadano (`T2`), aplicar una dosis (`T1`) y emitir su **Carnet QR** (`T3`).
-   * Ingresar como `minsalud` (`minsalud2026`) → revisar **Datos 01N** (comprobar que no hay nombres ni CI en claro), **Vacunas (Vertical)** y **A3 Rastreo de Lote (`LOT-2026-X`)**.
+2. **Operación normal y demostración de las 3 fragmentaciones:**
+   * Ingresar como `oriente` (`oriente2026`) → revisar **Mis Datos (02N)** (comprobar que `lote_operativo` NO tiene costos ni contratos de AGEMED), registrar un ciudadano (`T2`), probar bloqueo con lote `LOT-OBS-99` (rechazado sin ir a cola), aplicar una dosis válida (`T1`) y emitir su **Carnet QR** (`T3`).
+   * **Prueba de viajero interregional (Horizontal):** ingresar como `occidente` (`occidente2026`) → en `T1` vacunar en La Paz (`LP`) al ciudadano de Santa Cruz (`7001001`) con lote `LOT-2026-X` → confirmar que se guarda localmente en `03N` sin error de FK y que su **Carnet QR (`T3`)** unifica todas sus dosis.
+   * Ingresar como `minsalud` (`minsalud2026`) → revisar **Datos 01N** (sin nombres ni CI en claro), **Lotes (Vertical)** (`lote_operativo ⋈ lote_regulatorio` con contratos/costos/dictámenes) y **A3 Rastreo de Lote (`LOT-2026-X`)**.
 3. **Simular caída de un nodo regional (ej. `02N Oriente`):**
    * Detener `postgresql-x64-17` en PC 2 (o desconectar Tailscale en PC 2 y probar desde PC 1 / PC 3).
    * Verificar en `/monitor` que `02N` pasa a **OFFLINE** con mensaje amigable.

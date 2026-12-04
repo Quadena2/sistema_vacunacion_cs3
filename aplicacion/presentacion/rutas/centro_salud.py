@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from flask import Blueprint, current_app, flash, render_template, request, session
 
-from aplicacion.datos.conexiones import ErrorConexionNodo
+from aplicacion.datos.conexiones import ErrorConexionNodo, ErrorIntegridadDatos
 from aplicacion.negocio.servicio_autenticacion import requerir_rol
 
 bp_centro_salud = Blueprint("centro_salud", __name__, url_prefix="/centro")
@@ -36,7 +36,7 @@ def registrar_paciente():
             )
             if resultado.get("advertencia"):
                 flash(resultado["advertencia"], "warning")
-        except (ValueError, ErrorConexionNodo) as exc:
+        except (ValueError, ErrorIntegridadDatos, ErrorConexionNodo) as exc:
             flash(str(exc), "danger")
 
     return render_template(
@@ -61,7 +61,7 @@ def registrar_dosis():
             resultado = servicio_vac.registrar_dosis(request.form, usuario["rol"])
             tipo_flash = "success" if resultado["modo"] == "REGIONAL" else "warning"
             flash(resultado["mensaje"], tipo_flash)
-        except (ValueError, ErrorConexionNodo) as exc:
+        except (ValueError, ErrorIntegridadDatos, ErrorConexionNodo) as exc:
             flash(str(exc), "danger")
 
     return render_template(

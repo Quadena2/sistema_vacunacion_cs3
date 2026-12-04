@@ -22,14 +22,70 @@ class RepositorioOccidente:
             )
             return filas_a_dict(cur)
 
-    def listar_vacunas_operativas(self) -> list[dict[str, Any]]:
+    def listar_vacunas(self) -> list[dict[str, Any]]:
         with self.gestor.conexion_occidente() as conn:
             cur = conn.cursor()
             cur.execute(
                 "SELECT id_vacuna, nombre, enfermedad, dosis_esquema "
-                "FROM dbo.vacuna_operativa ORDER BY id_vacuna"
+                "FROM dbo.vacuna ORDER BY id_vacuna"
             )
             return filas_a_dict(cur)
+
+    def listar_lotes_operativos(self) -> list[dict[str, Any]]:
+        with self.gestor.conexion_occidente() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT l.nro_lote, l.id_vacuna, v.nombre AS vacuna_nombre, v.enfermedad,
+                       l.fecha_vencimiento, l.estado_lote
+                FROM dbo.lote_operativo l
+                INNER JOIN dbo.vacuna v ON l.id_vacuna = v.id_vacuna
+                ORDER BY CASE WHEN l.estado_lote = 'ACTIVO' THEN 0 ELSE 1 END, l.nro_lote
+                """
+            )
+            return filas_a_dict(cur)
+
+    def obtener_lote_operativo(self, nro_lote: str) -> dict[str, Any] | None:
+        with self.gestor.conexion_occidente() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT l.nro_lote, l.id_vacuna, v.nombre AS vacuna_nombre,
+                       l.fecha_vencimiento, l.estado_lote
+                FROM dbo.lote_operativo l
+                INNER JOIN dbo.vacuna v ON l.id_vacuna = v.id_vacuna
+                WHERE l.nro_lote = ?
+                """,
+                (nro_lote,),
+            )
+            filas = filas_a_dict(cur)
+            return filas[0] if filas else None
+
+    def upsert_lote_operativo(self, datos: dict[str, Any]) -> None:
+        """Replica únicamente el fragmento vertical operativo (4 columnas) en 03N SQL Server."""
+        with self.gestor.conexion_occidente() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                MERGE dbo.lote_operativo AS t
+                USING (SELECT ? AS nro_lote, ? AS id_vacuna,
+                              CAST(? AS date) AS fecha_vencimiento, ? AS estado_lote) AS s
+                ON t.nro_lote = s.nro_lote
+                WHEN MATCHED THEN
+                    UPDATE SET id_vacuna = s.id_vacuna,
+                               fecha_vencimiento = s.fecha_vencimiento,
+                               estado_lote = s.estado_lote
+                WHEN NOT MATCHED THEN
+                    INSERT (nro_lote, id_vacuna, fecha_vencimiento, estado_lote)
+                    VALUES (s.nro_lote, s.id_vacuna, s.fecha_vencimiento, s.estado_lote);
+                """,
+                (
+                    datos["nro_lote"],
+                    int(datos["id_vacuna"]),
+                    datos["fecha_vencimiento"],
+                    datos["estado_lote"],
+                ),
+            )
 
     def listar_centros_salud(self) -> list[dict[str, Any]]:
         with self.gestor.conexion_occidente() as conn:
@@ -129,7 +185,7 @@ class RepositorioOccidente:
             return {f["id_paciente"]: f for f in filas_a_dict(cur)}
 
     def insertar_dosis(self, datos: dict[str, Any], ya_sincronizada: bool = False) -> None:
-        """Inserta dosis de manera idempotente por id_dosis en SQL Server."""
+        """Inserta dosis de manera idempotente por id_dosis en SQL Server (sin FK local a paciente)."""
         flag_sync = 1 if ya_sincronizada else 0
         with self.gestor.conexion_occidente() as conn:
             cur = conn.cursor()
@@ -172,7 +228,7 @@ class RepositorioOccidente:
                        d.nro_dosis, d.nro_lote, d.cod_depto, d.id_centro,
                        cs.nombre AS centro_nombre, d.fecha_aplicacion, d.estado
                 FROM dbo.dosis d
-                INNER JOIN dbo.vacuna_operativa v ON d.id_vacuna = v.id_vacuna
+                INNER JOIN dbo.vacuna v ON d.id_vacuna = v.id_vacuna
                 INNER JOIN dbo.centro_salud cs ON d.id_centro = cs.id_centro
                 WHERE d.id_paciente = CAST(? AS uniqueidentifier)
                 ORDER BY d.fecha_aplicacion ASC, d.nro_dosis ASC
@@ -182,17 +238,18 @@ class RepositorioOccidente:
             return filas_a_dict(cur)
 
     def rastrear_lote_local(self, nro_lote: str) -> list[dict[str, Any]]:
+        """Rastrea dosis del lote con LEFT JOIN a paciente_privado para no omitir viajeros."""
         with self.gestor.conexion_occidente() as conn:
             cur = conn.cursor()
             cur.execute(
                 """
-                SELECT CAST(p.id_paciente AS varchar(36)) AS id_paciente,
+                SELECT CAST(d.id_paciente AS varchar(36)) AS id_paciente,
                        p.ci, p.nombre, p.apellidos, p.telefono,
                        d.cod_depto, d.id_vacuna, d.nro_dosis, d.nro_lote,
                        d.fecha_aplicacion,
                        '03N Occidente (SQL Server)' AS nodo_fuente
-                FROM dbo.paciente_privado p
-                INNER JOIN dbo.dosis d ON p.id_paciente = d.id_paciente
+                FROM dbo.dosis d
+                LEFT JOIN dbo.paciente_privado p ON p.id_paciente = d.id_paciente
                 WHERE d.nro_lote = ?
                 ORDER BY d.fecha_aplicacion DESC
                 """,
@@ -255,7 +312,8 @@ class RepositorioOccidente:
     def contar_tablas(self) -> dict[str, int]:
         tablas = [
             "departamento",
-            "vacuna_operativa",
+            "vacuna",
+            "lote_operativo",
             "centro_salud",
             "paciente_publico",
             "paciente_privado",
@@ -293,7 +351,7 @@ class RepositorioOccidente:
             return filas_a_dict(cur)
 
     def listar_dosis_recientes(self, limite: int = 100) -> list[dict[str, Any]]:
-        """Lista las dosis aplicadas almacenadas en 03N Occidente."""
+        """Lista las dosis aplicadas en 03N Occidente (LEFT JOIN para incluir viajeros)."""
         with self.gestor.conexion_occidente() as conn:
             cur = conn.cursor()
             cur.execute(
@@ -302,12 +360,13 @@ class RepositorioOccidente:
                        CAST(d.id_dosis AS varchar(36)) AS id_dosis,
                        CAST(d.id_paciente AS varchar(36)) AS id_paciente,
                        priv.ci, priv.nombre, priv.apellidos,
+                       CASE WHEN priv.id_paciente IS NULL THEN 1 ELSE 0 END AS es_viajero,
                        v.nombre AS vacuna_nombre, d.nro_dosis, v.dosis_esquema,
                        d.nro_lote, d.cod_depto, cs.nombre AS centro_nombre,
                        d.fecha_aplicacion, d.estado, d.sync_01n
                 FROM dbo.dosis d
-                INNER JOIN dbo.paciente_privado priv ON d.id_paciente = priv.id_paciente
-                INNER JOIN dbo.vacuna_operativa v ON d.id_vacuna = v.id_vacuna
+                LEFT JOIN dbo.paciente_privado priv ON d.id_paciente = priv.id_paciente
+                INNER JOIN dbo.vacuna v ON d.id_vacuna = v.id_vacuna
                 INNER JOIN dbo.centro_salud cs ON d.id_centro = cs.id_centro
                 ORDER BY d.fecha_aplicacion DESC
                 """,

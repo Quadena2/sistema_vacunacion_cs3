@@ -1,10 +1,10 @@
-"""Rutas analíticas de SEDES / Ministerio de Salud (A1, A2, A3 híbrida y Vacunas)."""
+"""Rutas analíticas de SEDES / Ministerio de Salud (A1, A2, A3 híbrida y Lotes Vertical)."""
 
 from __future__ import annotations
 
-from flask import Blueprint, current_app, flash, render_template, request
+from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
-from aplicacion.datos.conexiones import ErrorConexionNodo
+from aplicacion.datos.conexiones import ErrorConexionNodo, ErrorIntegridadDatos
 from aplicacion.negocio.servicio_autenticacion import requerir_rol
 from aplicacion.negocio.servicio_monitor import resumir_error_conexion
 
@@ -86,16 +86,57 @@ def rastrear_lotes():
     )
 
 
-@bp_minsalud.route("/vacunas")
+@bp_minsalud.route("/lotes-vertical", methods=["GET", "POST"])
+@bp_minsalud.route("/vacunas", methods=["GET", "POST"])
 @requerir_rol("minsalud")
-def catalogo_vacunas():
+def catalogo_lotes():
     servicio = current_app.extensions["servicios"]["analitica"]
+
+    if request.method == "POST":
+        try:
+            res = servicio.registrar_lote_vertical(request.form)
+            nodos_txt = ", ".join(res["replicados"]) if res["replicados"] else "ningún nodo regional (pendiente sync)"
+            flash(
+                f"Lote {res['nro_lote']} registrado en 01N (operativo + regulatorio) en {res['tiempo_ms']} ms. "
+                f"Fragmento lote_operativo replicado a: {nodos_txt}.",
+                "success",
+            )
+            for adv in res["advertencias"]:
+                flash(adv, "warning")
+            return redirect(url_for("minsalud.catalogo_lotes"))
+        except (ValueError, ErrorIntegridadDatos, ErrorConexionNodo) as exc:
+            msg = resumir_error_conexion(exc.causa) if isinstance(exc, ErrorConexionNodo) else str(exc)
+            flash(msg, "danger")
+
+    lotes = []
     vacunas = []
     try:
-        vacunas = servicio.obtener_catalogo_vacunas()
+        vacunas = servicio.obtener_filtros_catalogo()["vacunas"]
+        lotes = servicio.obtener_catalogo_lotes()
     except ErrorConexionNodo as exc:
         flash(f"No se pudo consultar 01N Central: {resumir_error_conexion(exc.causa)}", "danger")
-    return render_template("minsalud_vacunas.html", vacunas=vacunas)
+    return render_template("minsalud_lotes_vertical.html", lotes=lotes, vacunas=vacunas)
+
+
+@bp_minsalud.route("/lotes-vertical/<nro_lote>/estado", methods=["POST"])
+@requerir_rol("minsalud")
+def cambiar_estado_lote(nro_lote: str):
+    servicio = current_app.extensions["servicios"]["analitica"]
+    nuevo_estado = request.form.get("estado_lote", "").strip().upper()
+    try:
+        res = servicio.cambiar_estado_lote(nro_lote, nuevo_estado)
+        nodos_txt = ", ".join(res["replicados"]) if res["replicados"] else "pendiente sincronización"
+        flash(
+            f"Lote {res['nro_lote']} actualizado a {res['estado_lote']} en 01N ({res['tiempo_ms']} ms). "
+            f"Propagado a: {nodos_txt}.",
+            "info",
+        )
+        for adv in res["advertencias"]:
+            flash(adv, "warning")
+    except (ValueError, ErrorIntegridadDatos, ErrorConexionNodo) as exc:
+        msg = resumir_error_conexion(exc.causa) if isinstance(exc, ErrorConexionNodo) else str(exc)
+        flash(msg, "danger")
+    return redirect(url_for("minsalud.catalogo_lotes"))
 
 
 @bp_minsalud.route("/datos")

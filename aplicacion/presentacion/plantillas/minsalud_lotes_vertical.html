@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block titulo %}Lotes de Vacuna · Fragmentación Vertical{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <h2>Registrar Nuevo Lote (Fragmentación Vertical en Vivo)</h2>
+  <p style="color:#64748b;font-size:0.9rem;">
+    Al registrar un lote desde <strong>Minsalud / AGEMED</strong>, ambos fragmentos se guardan con ACID en <code>01N Central</code>,
+    pero <strong>solo las 4 columnas de <code>lote_operativo</code></strong> se replican a <code>02N</code> y <code>03N</code>.
+    Los datos contractuales, costos y dictámenes quedan aislados en <code>01N.lote_regulatorio</code>.
+  </p>
+
+  <form method="POST" action="{{ url_for('minsalud.catalogo_lotes') }}">
+    <h3 style="margin:0.5rem 0 0.6rem;font-size:0.98rem;color:#0f766e;">
+      1. Fragmento Operativo (<code>lote_operativo</code> → se replica a 01N, 02N y 03N)
+    </h3>
+    <div class="rejilla-2">
+      <div class="campo">
+        <label for="nro_lote">Número de Lote (PK)</label>
+        <input id="nro_lote" name="nro_lote" type="text" required placeholder="Ej. LOT-PFZ-2026-10">
+      </div>
+      <div class="campo">
+        <label for="id_vacuna">Vacuna</label>
+        <select id="id_vacuna" name="id_vacuna" required>
+          {% for v in vacunas %}
+            <option value="{{ v.id_vacuna }}">{{ v.nombre }} ({{ v.enfermedad }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo">
+        <label for="fecha_vencimiento">Fecha de Vencimiento</label>
+        <input id="fecha_vencimiento" name="fecha_vencimiento" type="date" required value="2028-12-31">
+      </div>
+      <div class="campo">
+        <label for="estado_lote">Estado Operativo</label>
+        <select id="estado_lote" name="estado_lote" required>
+          <option value="ACTIVO">ACTIVO (habilitado en T1)</option>
+          <option value="BLOQUEADO">BLOQUEADO (rechazado en T1)</option>
+          <option value="VENCIDO">VENCIDO (rechazado en T1)</option>
+        </select>
+      </div>
+    </div>
+
+    <h3 style="margin:0.75rem 0 0.6rem;font-size:0.98rem;color:#b45309;">
+      2. Fragmento Regulatorio Exclusivo (<code>lote_regulatorio</code> → solo en 01N Central)
+    </h3>
+    <div class="rejilla-2">
+      <div class="campo">
+        <label for="fabricante">Fabricante</label>
+        <input id="fabricante" name="fabricante" type="text" required placeholder="Ej. Pfizer Inc. / BioNTech">
+      </div>
+      <div class="campo">
+        <label for="temp_conservacion">Temperatura de Conservación</label>
+        <input id="temp_conservacion" name="temp_conservacion" type="text" required placeholder="Ej. 2°C a 8°C o -70°C a -60°C">
+      </div>
+      <div class="campo">
+        <label for="registro_sanitario">Registro Sanitario AGEMED</label>
+        <input id="registro_sanitario" name="registro_sanitario" type="text" required placeholder="Ej. AGEMED-BOL-2026-050">
+      </div>
+      <div class="campo">
+        <label for="proveedor">Proveedor / Importador</label>
+        <input id="proveedor" name="proveedor" type="text" required placeholder="Ej. Fondo Rotatorio OPS">
+      </div>
+      <div class="campo">
+        <label for="nro_contrato">Nro. de Contrato Estatal</label>
+        <input id="nro_contrato" name="nro_contrato" type="text" required placeholder="Ej. CONT-MSYD-2026-080">
+      </div>
+      <div class="campo">
+        <label for="costo_unitario_usd">Costo Unitario (USD)</label>
+        <input id="costo_unitario_usd" name="costo_unitario_usd" type="number" step="0.01" min="0" required placeholder="Ej. 8.50">
+      </div>
+    </div>
+    <div class="campo">
+      <label for="dictamen_calidad">Dictamen de Calidad / Cadena de Frío (AGEMED)</label>
+      <input id="dictamen_calidad" name="dictamen_calidad" type="text" required placeholder="Ej. Liberado por AGEMED - certificado de análisis conforme">
+    </div>
+
+    <button class="btn btn-primario" type="submit">Registrar Lote y Replicar Operativo a 02N/03N</button>
+  </form>
+</div>
+
+<div class="tarjeta">
+  <h2>Catálogo Nacional de Lotes (Reconstrucción Vertical en 01N)</h2>
+  <p style="color:#64748b;font-size:0.9rem;">
+    Reconstrucción sin pérdida mediante <code>JOIN</code> por <code>nro_lote</code> entre
+    <code>lote_operativo</code> (3 nodos) y <code>lote_regulatorio</code> (exclusivo de <code>01N Central</code>).
+    Puedes bloquear o reactivar un lote en vivo para comprobar el efecto inmediato en <code>T1</code>.
+  </p>
+
+  <div class="tabla-contenedor">
+    <table>
+      <thead>
+        <tr>
+          <th>Nro. Lote <small>(PK)</small></th>
+          <th>Vacuna <small>(operativo)</small></th>
+          <th>Vencimiento <small>(operativo)</small></th>
+          <th>Estado <small>(operativo)</small></th>
+          <th>Fabricante / Frío <small>(01N)</small></th>
+          <th>Reg. AGEMED <small>(01N)</small></th>
+          <th>Proveedor / Contrato <small>(01N)</small></th>
+          <th>Costo USD <small>(01N)</small></th>
+          <th>Dictamen Calidad <small>(01N)</small></th>
+          <th>Control AGEMED</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for l in lotes %}
+          <tr>
+            <td><strong><code>{{ l.nro_lote }}</code></strong></td>
+            <td>
+              <strong>{{ l.vacuna_nombre }}</strong><br>
+              <small style="color:#64748b;">{{ l.enfermedad }} ({{ l.dosis_esquema }} dosis)</small>
+            </td>
+            <td>{{ l.fecha_vencimiento }}</td>
+            <td>
+              {% if l.estado_lote == 'ACTIVO' %}
+                <span class="badge badge-ok">ACTIVO</span>
+              {% elif l.estado_lote == 'BLOQUEADO' %}
+                <span class="badge badge-err">BLOQUEADO</span>
+              {% else %}
+                <span class="badge badge-warn">{{ l.estado_lote }}</span>
+              {% endif %}
+            </td>
+            <td>
+              {{ l.fabricante }}<br>
+              <small style="color:#64748b;">{{ l.temp_conservacion }}</small>
+            </td>
+            <td><code>{{ l.registro_sanitario }}</code></td>
+            <td>
+              {{ l.proveedor }}<br>
+              <small style="color:#64748b;"><code>{{ l.nro_contrato }}</code></small>
+            </td>
+            <td><strong>${{ '%.2f'|format(l.costo_unitario_usd) }}</strong></td>
+            <td style="font-size:0.84rem;">{{ l.dictamen_calidad }}</td>
+            <td style="white-space:nowrap;">
+              {% if l.estado_lote == 'ACTIVO' %}
+                <form method="POST" action="{{ url_for('minsalud.cambiar_estado_lote', nro_lote=l.nro_lote) }}" style="margin:0;">
+                  <input type="hidden" name="estado_lote" value="BLOQUEADO">
+                  <button type="submit" class="btn btn-aviso btn-sm">Bloquear</button>
+                </form>
+              {% elif l.estado_lote == 'BLOQUEADO' %}
+                <form method="POST" action="{{ url_for('minsalud.cambiar_estado_lote', nro_lote=l.nro_lote) }}" style="margin:0;">
+                  <input type="hidden" name="estado_lote" value="ACTIVO">
+                  <button type="submit" class="btn btn-exito btn-sm">Activar</button>
+                </form>
+              {% else %}
+                <span style="color:#64748b;font-size:0.8rem;">Caducado</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="10">No hay lotes cargados en 01N Central.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

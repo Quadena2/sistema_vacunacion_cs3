@@ -7,7 +7,7 @@ from time import perf_counter
 from typing import Any
 
 from aplicacion.configuracion import Configuracion, ahora_bolivia
-from aplicacion.datos.conexiones import ErrorConexionNodo
+from aplicacion.datos.conexiones import ErrorConexionNodo, ErrorIntegridadDatos
 from aplicacion.datos.repositorio_central import RepositorioCentral
 from aplicacion.datos.repositorio_occidente import RepositorioOccidente
 from aplicacion.datos.repositorio_oriente import RepositorioOriente
@@ -41,29 +41,30 @@ class ServicioSincronizacion:
         if self._auto_activo:
             self.activar_automatico()
 
-    def _replicar_nodo_a_central(
+    def _replicar_pacientes_nodo_a_central(
         self, codigo: str, repo_regional: RepositorioOriente | RepositorioOccidente
-    ) -> tuple[int, int]:
-        """Replica paciente_publico (primero) y luego dosis no sincronizadas hacia 01N."""
+    ) -> int:
+        """Replica paciente_publico e indice_paciente atómicamente en 01N."""
         pacientes = repo_regional.obtener_pacientes_no_sincronizados()
         ids_pac_ok: list[str] = []
         for p in pacientes:
-            self.repo_central.upsert_paciente_publico(
-                id_paciente=p["id_paciente"],
-                cod_depto=p["cod_depto"],
-                fecha_nac=p["fecha_nac"],
-                sexo=p["sexo"],
-            )
-            self.repo_central.guardar_indice_paciente(
+            self.repo_central.guardar_paciente_e_indice_atomico(
                 ci_hash=calcular_ci_hash(p["ci"]),
                 id_paciente=p["id_paciente"],
                 cod_depto=p["cod_depto"],
                 nodo_origen=codigo,
+                fecha_nac=p["fecha_nac"],
+                sexo=p["sexo"],
             )
             ids_pac_ok.append(p["id_paciente"])
         if ids_pac_ok:
             repo_regional.marcar_pacientes_sincronizados(ids_pac_ok)
+        return len(ids_pac_ok)
 
+    def _replicar_dosis_nodo_a_central(
+        self, repo_regional: RepositorioOriente | RepositorioOccidente
+    ) -> int:
+        """Replica dosis pendientes hacia 01N.dosis (incluidas dosis de viajeros)."""
         dosis_pendientes = repo_regional.obtener_dosis_no_sincronizadas()
         ids_dosis_ok: list[str] = []
         for d in dosis_pendientes:
@@ -71,32 +72,69 @@ class ServicioSincronizacion:
             ids_dosis_ok.append(d["id_dosis"])
         if ids_dosis_ok:
             repo_regional.marcar_dosis_sincronizadas(ids_dosis_ok)
-
-        return len(ids_pac_ok), len(ids_dosis_ok)
+        return len(ids_dosis_ok)
 
     def sincronizar_todo(self, origen: str = "MANUAL") -> dict[str, Any]:
-        """Ejecuta replicación hacia 01N y conciliación idempotente de cola_contingencia."""
+        """Ejecuta replicación hacia 01N (pacientes primero en ambos nodos, luego dosis) y conciliación."""
         with self._lock_sync:
             inicio = perf_counter()
             resumen: dict[str, Any] = {
                 "origen": origen,
                 "hora": ahora_bolivia().strftime("%Y-%m-%d %H:%M:%S"),
+                "lotes_replicados": 0,
                 "pacientes_replicados": 0,
                 "dosis_replicadas": 0,
                 "cola_conciliada": 0,
                 "errores": [],
             }
 
-            # 1. Replicación asíncrona de nodos regionales -> 01N Central
-            for codigo, repo in (("02N", self.repo_oriente), ("03N", self.repo_occidente)):
+            nodos_regionales = (("02N", self.repo_oriente), ("03N", self.repo_occidente))
+
+            # 0. Replicar fragmento vertical lote_operativo desde 01N -> 02N/03N
+            #    (asegura que nuevos lotes y bloqueos AGEMED existan antes de conciliar dosis)
+            try:
+                lotes_central = self.repo_central.listar_lotes_operativos()
+                for codigo, repo in nodos_regionales:
+                    try:
+                        for lote in lotes_central:
+                            repo.upsert_lote_operativo(
+                                {
+                                    "nro_lote": lote["nro_lote"],
+                                    "id_vacuna": lote["id_vacuna"],
+                                    "fecha_vencimiento": str(lote["fecha_vencimiento"])[:10],
+                                    "estado_lote": lote["estado_lote"],
+                                }
+                            )
+                        resumen["lotes_replicados"] += len(lotes_central)
+                    except ErrorConexionNodo as exc:
+                        resumen["errores"].append(f"Réplica lote_operativo 01N -> {codigo} omitida: {exc.causa}")
+                    except ErrorIntegridadDatos as exc:
+                        resumen["errores"].append(f"Error de integridad replicando lotes hacia {codigo}: {exc.causa}")
+            except ErrorConexionNodo as exc:
+                resumen["errores"].append(f"01N Central inaccesible para leer lote_operativo: {exc.causa}")
+
+            # 1a. Replicar primero paciente_publico + indice_paciente de AMBOS nodos hacia 01N
+            #     (asegura la FK global 01N.dosis -> 01N.paciente_publico incluso para viajeros)
+            for codigo, repo in nodos_regionales:
                 try:
-                    p_cnt, d_cnt = self._replicar_nodo_a_central(codigo, repo)
+                    p_cnt = self._replicar_pacientes_nodo_a_central(codigo, repo)
                     resumen["pacientes_replicados"] += p_cnt
+                except ErrorConexionNodo as exc:
+                    resumen["errores"].append(f"Réplica pacientes {codigo} -> 01N omitida: {exc.causa}")
+                except ErrorIntegridadDatos as exc:
+                    resumen["errores"].append(f"Error de integridad replicando pacientes {codigo}: {exc.causa}")
+
+            # 1b. Luego replicar dosis de ambos nodos hacia 01N
+            for codigo, repo in nodos_regionales:
+                try:
+                    d_cnt = self._replicar_dosis_nodo_a_central(repo)
                     resumen["dosis_replicadas"] += d_cnt
                 except ErrorConexionNodo as exc:
-                    resumen["errores"].append(f"Réplica {codigo} -> 01N omitida: {exc.causa}")
+                    resumen["errores"].append(f"Réplica dosis {codigo} -> 01N omitida: {exc.causa}")
+                except ErrorIntegridadDatos as exc:
+                    resumen["errores"].append(f"Error de integridad replicando dosis {codigo}: {exc.causa}")
 
-            # 2. Conciliación idempotente de 01N.cola_contingencia -> 02N/03N y 01N.dosis
+            # 2. Conciliación idempotente de 01N.cola_contingencia -> 02N/03N y transacción local en 01N
             try:
                 pendientes = self.repo_central.listar_cola_contingencia(solo_pendientes=True)
                 for reg in pendientes:
@@ -104,9 +142,16 @@ class ServicioSincronizacion:
                     repo_destino = self.repo_oriente if es_oriente else self.repo_occidente
                     codigo_dest = "02N" if es_oriente else "03N"
                     try:
-                        # Verificar que exista paciente_publico en 01N antes de consolidar dosis en 01N
+                        # Verificar que exista paciente_publico en 01N antes de consolidar en 01N.dosis
                         if not self.repo_central.obtener_paciente_publico(reg["id_paciente"]):
-                            pac_reg = repo_destino.buscar_paciente_por_id(reg["id_paciente"])
+                            pac_reg = None
+                            for r_busq in (repo_destino, self.repo_occidente if es_oriente else self.repo_oriente):
+                                try:
+                                    pac_reg = r_busq.buscar_paciente_por_id(reg["id_paciente"])
+                                    if pac_reg:
+                                        break
+                                except ErrorConexionNodo:
+                                    continue
                             if pac_reg:
                                 self.repo_central.upsert_paciente_publico(
                                     id_paciente=pac_reg["id_paciente"],
@@ -115,38 +160,29 @@ class ServicioSincronizacion:
                                     sexo=pac_reg["sexo"],
                                 )
 
-                        repo_destino.insertar_dosis(
-                            {
-                                "id_dosis": reg["id_dosis"],
-                                "id_paciente": reg["id_paciente"],
-                                "id_vacuna": reg["id_vacuna"],
-                                "nro_dosis": reg["nro_dosis"],
-                                "nro_lote": reg["nro_lote"],
-                                "cod_depto": reg["cod_depto"],
-                                "id_centro": reg["id_centro"],
-                                "fecha_aplicacion": reg["fecha_aplicacion"],
-                                "estado": "APLICADA",
-                            },
-                            ya_sincronizada=True,
-                        )
-                        self.repo_central.upsert_dosis(
-                            {
-                                "id_dosis": reg["id_dosis"],
-                                "id_paciente": reg["id_paciente"],
-                                "id_vacuna": reg["id_vacuna"],
-                                "nro_dosis": reg["nro_dosis"],
-                                "nro_lote": reg["nro_lote"],
-                                "cod_depto": reg["cod_depto"],
-                                "id_centro": reg["id_centro"],
-                                "fecha_aplicacion": reg["fecha_aplicacion"],
-                                "estado": "APLICADA",
-                            }
-                        )
-                        self.repo_central.marcar_contingencia_sincronizada(reg["id_evento"])
+                        datos_dosis = {
+                            "id_dosis": reg["id_dosis"],
+                            "id_paciente": reg["id_paciente"],
+                            "id_vacuna": reg["id_vacuna"],
+                            "nro_dosis": reg["nro_dosis"],
+                            "nro_lote": reg["nro_lote"],
+                            "cod_depto": reg["cod_depto"],
+                            "id_centro": reg["id_centro"],
+                            "fecha_aplicacion": reg["fecha_aplicacion"],
+                            "estado": "APLICADA",
+                        }
+                        # Paso 1: persistir de forma idempotente en el nodo regional vacunador
+                        repo_destino.insertar_dosis(datos_dosis, ya_sincronizada=True)
+                        # Paso 2: en UNA sola transacción local en 01N, consolidar dosis y marcar SINCRONIZADO
+                        self.repo_central.consolidar_dosis_y_marcar_cola(datos_dosis, reg["id_evento"])
                         resumen["cola_conciliada"] += 1
                     except ErrorConexionNodo as exc:
                         resumen["errores"].append(
-                            f"Conciliación {reg['id_dosis']} hacia {codigo_dest} diferida: {exc.causa}"
+                            f"Conciliación {reg['id_dosis']} hacia {codigo_dest} diferida (red): {exc.causa}"
+                        )
+                    except ErrorIntegridadDatos as exc:
+                        resumen["errores"].append(
+                            f"Conciliación {reg['id_dosis']} rechazada por integridad ({codigo_dest}): {exc.causa}"
                         )
             except ErrorConexionNodo as exc:
                 resumen["errores"].append(f"01N Central inaccesible para leer cola: {exc.causa}")

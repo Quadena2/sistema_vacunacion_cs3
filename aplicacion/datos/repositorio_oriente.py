@@ -22,14 +22,65 @@ class RepositorioOriente:
                 )
                 return filas_a_dict(cur)
 
-    def listar_vacunas_operativas(self) -> list[dict[str, Any]]:
+    def listar_vacunas(self) -> list[dict[str, Any]]:
         with self.gestor.conexion_oriente() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT id_vacuna, nombre, enfermedad, dosis_esquema "
-                    "FROM vacuna_operativa ORDER BY id_vacuna"
+                    "FROM vacuna ORDER BY id_vacuna"
                 )
                 return filas_a_dict(cur)
+
+    def listar_lotes_operativos(self) -> list[dict[str, Any]]:
+        with self.gestor.conexion_oriente() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT l.nro_lote, l.id_vacuna, v.nombre AS vacuna_nombre, v.enfermedad,
+                           l.fecha_vencimiento, l.estado_lote
+                    FROM lote_operativo l
+                    INNER JOIN vacuna v ON l.id_vacuna = v.id_vacuna
+                    ORDER BY CASE WHEN l.estado_lote = 'ACTIVO' THEN 0 ELSE 1 END, l.nro_lote
+                    """
+                )
+                return filas_a_dict(cur)
+
+    def obtener_lote_operativo(self, nro_lote: str) -> dict[str, Any] | None:
+        with self.gestor.conexion_oriente() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT l.nro_lote, l.id_vacuna, v.nombre AS vacuna_nombre,
+                           l.fecha_vencimiento, l.estado_lote
+                    FROM lote_operativo l
+                    INNER JOIN vacuna v ON l.id_vacuna = v.id_vacuna
+                    WHERE l.nro_lote = %s
+                    """,
+                    (nro_lote,),
+                )
+                filas = filas_a_dict(cur)
+                return filas[0] if filas else None
+
+    def upsert_lote_operativo(self, datos: dict[str, Any]) -> None:
+        """Replica únicamente el fragmento vertical operativo (4 columnas) en 02N PostgreSQL."""
+        with self.gestor.conexion_oriente() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO lote_operativo (nro_lote, id_vacuna, fecha_vencimiento, estado_lote)
+                    VALUES (%s, %s, %s::date, %s)
+                    ON CONFLICT (nro_lote) DO UPDATE SET
+                        id_vacuna = EXCLUDED.id_vacuna,
+                        fecha_vencimiento = EXCLUDED.fecha_vencimiento,
+                        estado_lote = EXCLUDED.estado_lote
+                    """,
+                    (
+                        datos["nro_lote"],
+                        int(datos["id_vacuna"]),
+                        datos["fecha_vencimiento"],
+                        datos["estado_lote"],
+                    ),
+                )
 
     def listar_centros_salud(self) -> list[dict[str, Any]]:
         with self.gestor.conexion_oriente() as conn:
@@ -128,7 +179,7 @@ class RepositorioOriente:
                 return {f["id_paciente"]: f for f in filas_a_dict(cur)}
 
     def insertar_dosis(self, datos: dict[str, Any], ya_sincronizada: bool = False) -> None:
-        """Inserta dosis de manera idempotente por id_dosis en PostgreSQL."""
+        """Inserta dosis de manera idempotente por id_dosis en PostgreSQL (sin FK local a paciente)."""
         with self.gestor.conexion_oriente() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -164,7 +215,7 @@ class RepositorioOriente:
                            d.nro_dosis, d.nro_lote, d.cod_depto, d.id_centro,
                            cs.nombre AS centro_nombre, d.fecha_aplicacion, d.estado
                     FROM dosis d
-                    INNER JOIN vacuna_operativa v ON d.id_vacuna = v.id_vacuna
+                    INNER JOIN vacuna v ON d.id_vacuna = v.id_vacuna
                     INNER JOIN centro_salud cs ON d.id_centro = cs.id_centro
                     WHERE d.id_paciente = %s::uuid
                     ORDER BY d.fecha_aplicacion ASC, d.nro_dosis ASC
@@ -174,17 +225,18 @@ class RepositorioOriente:
                 return filas_a_dict(cur)
 
     def rastrear_lote_local(self, nro_lote: str) -> list[dict[str, Any]]:
+        """Rastrea dosis del lote con LEFT JOIN a paciente_privado para no omitir viajeros."""
         with self.gestor.conexion_oriente() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT p.id_paciente::varchar(36) AS id_paciente,
+                    SELECT d.id_paciente::varchar(36) AS id_paciente,
                            p.ci, p.nombre, p.apellidos, p.telefono,
                            d.cod_depto, d.id_vacuna, d.nro_dosis, d.nro_lote,
                            d.fecha_aplicacion,
                            '02N Oriente (PostgreSQL)' AS nodo_fuente
-                    FROM paciente_privado p
-                    INNER JOIN dosis d ON p.id_paciente = d.id_paciente
+                    FROM dosis d
+                    LEFT JOIN paciente_privado p ON p.id_paciente = d.id_paciente
                     WHERE d.nro_lote = %s
                     ORDER BY d.fecha_aplicacion DESC
                     """,
@@ -245,7 +297,8 @@ class RepositorioOriente:
     def contar_tablas(self) -> dict[str, int]:
         tablas = [
             "departamento",
-            "vacuna_operativa",
+            "vacuna",
+            "lote_operativo",
             "centro_salud",
             "paciente_publico",
             "paciente_privado",
@@ -283,7 +336,7 @@ class RepositorioOriente:
                 return filas_a_dict(cur)
 
     def listar_dosis_recientes(self, limite: int = 100) -> list[dict[str, Any]]:
-        """Lista las dosis aplicadas almacenadas en 02N Oriente."""
+        """Lista las dosis aplicadas en 02N Oriente (LEFT JOIN para incluir viajeros)."""
         with self.gestor.conexion_oriente() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -291,12 +344,13 @@ class RepositorioOriente:
                     SELECT d.id_dosis::varchar(36) AS id_dosis,
                            d.id_paciente::varchar(36) AS id_paciente,
                            priv.ci, priv.nombre, priv.apellidos,
+                           CASE WHEN priv.id_paciente IS NULL THEN true ELSE false END AS es_viajero,
                            v.nombre AS vacuna_nombre, d.nro_dosis, v.dosis_esquema,
                            d.nro_lote, d.cod_depto, cs.nombre AS centro_nombre,
                            d.fecha_aplicacion, d.estado, d.sync_01n
                     FROM dosis d
-                    INNER JOIN paciente_privado priv ON d.id_paciente = priv.id_paciente
-                    INNER JOIN vacuna_operativa v ON d.id_vacuna = v.id_vacuna
+                    LEFT JOIN paciente_privado priv ON d.id_paciente = priv.id_paciente
+                    INNER JOIN vacuna v ON d.id_vacuna = v.id_vacuna
                     INNER JOIN centro_salud cs ON d.id_centro = cs.id_centro
                     ORDER BY d.fecha_aplicacion DESC
                     LIMIT %s
